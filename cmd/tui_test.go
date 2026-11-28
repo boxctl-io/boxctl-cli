@@ -640,10 +640,10 @@ func TestTUIRepos(t *testing.T) {
 	if m.dialog != nil || cmd == nil || m.flashErr {
 		t.Errorf("goal: dialog=%v cmd=%v flash=%q", m.dialog != nil, cmd != nil, m.flash)
 	}
-	if got := strings.Join(claudeRepoArgs("cdalar/boxctl", "bump Go", ""), " "); got != "claude --repo cdalar/boxctl --task bump Go" {
+	if got := strings.Join(claudeRepoArgs("cdalar/boxctl", "bump Go", ""), " "); got != "claude --repo cdalar/boxctl --task bump Go --task-typed=false" {
 		t.Errorf("args = %q", got)
 	}
-	if got := strings.Join(claudeRepoArgs("cdalar/boxctl", "bump Go", "visual"), " "); got != "claude --repo cdalar/boxctl --task bump Go --harness visual" {
+	if got := strings.Join(claudeRepoArgs("cdalar/boxctl", "bump Go", "visual"), " "); got != "claude --repo cdalar/boxctl --task bump Go --task-typed=false --harness visual" {
 		t.Errorf("args = %q", got)
 	}
 	// A goal longer than the dialog wraps onto the next line: all of
@@ -1000,10 +1000,10 @@ func TestTUIPRs(t *testing.T) {
 			t.Errorf("view lacks %q:\n%s", want, view)
 		}
 	}
-	if got, want := strings.Join(claudePRArgs("acme/web", 7, "status?", ""), " "), "claude --repo acme/web --pr 7 --task status?"; got != want {
+	if got, want := strings.Join(claudePRArgs("acme/web", 7, "status?", ""), " "), "claude --repo acme/web --pr 7 --task status? --task-typed=false"; got != want {
 		t.Errorf("args = %q, want %q", got, want)
 	}
-	if got, want := strings.Join(claudePRArgs("acme/web", 7, "status?", "pr-visual"), " "), "claude --repo acme/web --pr 7 --task status? --harness pr-visual"; got != want {
+	if got, want := strings.Join(claudePRArgs("acme/web", 7, "status?", "pr-visual"), " "), "claude --repo acme/web --pr 7 --task status? --task-typed=false --harness pr-visual"; got != want {
 		t.Errorf("args = %q, want %q", got, want)
 	}
 	// g asks for the harness, then the goal.

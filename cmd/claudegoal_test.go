@@ -325,10 +325,16 @@ func TestCheckTaskText(t *testing.T) {
 		}
 	}
 	// The backlog's own runs pass its text through whatever its length.
-	t.Cleanup(func() { claudeBacklogItem = 0 })
+	t.Cleanup(func() { claudeBacklogItem, claudeTaskTyped = 0, true })
 	claudeBacklogItem = 3
 	if err := checkTaskText("fix"); err != nil {
 		t.Errorf("a backlog run's task was refused: %v", err)
+	}
+	// A task typed in the tui (:repos or :prs, g) was asked for as a task,
+	// so a short one such as "review" runs.
+	claudeBacklogItem, claudeTaskTyped = 0, false
+	if err := checkTaskText("review"); err != nil {
+		t.Errorf("a task from the tui was refused: %v", err)
 	}
 }
 

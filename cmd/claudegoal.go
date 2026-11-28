@@ -119,10 +119,12 @@ Leave --github at store: the box gets BOXCTL_GITHUB_TOKEN -- ideally a fine-grai
 const taskMinWords = 3
 
 // checkTaskText refuses a --task too short to be a task description.
-// The backlog's runs (--backlog-item) are exempt: their task is the
-// backlog's text (or a follow-up's own prompt), not a flag someone typed.
+// Only a --task typed on the command line is checked: the backlog's runs
+// (--backlog-item) pass the backlog's text (or a follow-up's own prompt),
+// and the tui (--task-typed=false) asks for a task, so whatever is typed
+// there is meant as one -- an old --task habit can't reach it.
 func checkTaskText(task string) error {
-	if task == "" || claudeBacklogItem != 0 {
+	if task == "" || claudeBacklogItem != 0 || !claudeTaskTyped {
 		return nil
 	}
 	if n := len(strings.Fields(task)); n < taskMinWords {

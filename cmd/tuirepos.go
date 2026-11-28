@@ -280,7 +280,7 @@ func (m *tuiModel) repo(name string) *ghRepo {
 func claudeRepoArgs(repo, goal, harness string) []string {
 	args := []string{"claude", "--repo", repo}
 	if goal != "" {
-		args = append(args, "--task", goal)
+		args = append(args, "--task", goal, "--task-typed=false")
 	}
 	if harness != "" {
 		args = append(args, "--harness", harness)

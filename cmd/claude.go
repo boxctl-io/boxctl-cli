@@ -71,6 +71,8 @@ var (
 	claudeIssue     int
 	// claudeBacklogItem is the hidden --backlog-item: the backlog's runs label their box with it.
 	claudeBacklogItem int
+	// claudeTaskTyped is the hidden --task-typed=false: the tui passes it, since a task typed there is meant as one, however short.
+	claudeTaskTyped bool
 	// claudeRunKind is the hidden --run-kind: a backlog run's kind (ci_fix, ...), for its box's boxctl.run label.
 	claudeRunKind string
 	claudeKeep    bool
@@ -155,6 +157,8 @@ func init() {
 	claudeCmd.Flags().IntVar(&claudePR, "pr", 0, "work on this open pull request's branch instead of a new one (one --repo): push to it, open no new pull request -- with --task, a follow-up such as a CI fix")
 	claudeCmd.Flags().IntVar(&claudeBacklogItem, "backlog-item", 0, "the boxctl backlog item this run is for (labels its box)")
 	_ = claudeCmd.Flags().MarkHidden("backlog-item")
+	claudeCmd.Flags().BoolVar(&claudeTaskTyped, "task-typed", true, "whether --task was typed on the command line (the tui passes false; only a typed one is checked for length)")
+	_ = claudeCmd.Flags().MarkHidden("task-typed")
 	claudeCmd.Flags().StringVar(&claudeRunKind, "run-kind", "", "the kind of the backlog run this is (code, ci_fix, conflict_fix, change; labels its box)")
 	_ = claudeCmd.Flags().MarkHidden("run-kind")
 	claudeCmd.Flags().IntVar(&claudeIssue, "issue", 0, "number of a GitHub issue for Claude to resolve unattended, ending in a pull request that closes it (one repository)")
