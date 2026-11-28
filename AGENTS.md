@@ -62,9 +62,9 @@ deprecated API is a staticcheck one. `govulncheck` also fails on a
 standard-library advisory, which no change here caused: the fix is a
 `go` bump in `go.mod`, in a pull request of its own.
 
-`make release-snapshot` runs GoReleaser locally against `.goreleaser.yml`
-(unsigned, nothing published) to check the release config still builds
-every target; it needs `goreleaser` on PATH.
+`make release-snapshot` runs `scripts/release-build.sh edge` locally
+(unsigned, nothing published) to check every release target still
+builds; the Build check runs it on every pull request too.
 
 Tests are few -- this is a thin, mostly-I/O client -- and cover the
 pure parts (`go test ./...`: `boxctl claude`'s file selection, tar
@@ -259,8 +259,8 @@ vet`, `gofmt`, and manual verification (`go build -o boxctl . && ./boxctl
   `boxctl-vms`'s `internal/ptyrelay.ResizeMarker` exactly) — sent once at
   connect and again whenever a 1s poll of the local terminal size
   changes. Polling instead of a `SIGWINCH` handler is deliberate: that
-  signal doesn't exist on Windows, and goreleaser (`.goreleaser.yml`)
-  builds for it. `--session N` (1-5) adds `persist=1&session=N` to the
+  signal doesn't exist on Windows, and the release
+  (`scripts/release-build.sh`) builds for it. `--session N` (1-5) adds `persist=1&session=N` to the
   WebSocket URL (`terminalWSURL`): boxctl-vms then attaches to (or
   starts) that persistent tmux shell on the box, which shell 1 the
   dashboard's terminal also uses, instead of a shell of its own. The box's
@@ -686,23 +686,20 @@ vet`, `gofmt`, and manual verification (`go build -o boxctl . && ./boxctl
 
 ## Releases
 
-- `.github/workflows/release.yml` + `.goreleaser.yml` — tagged (`v*`)
-  releases, a copy of onctl's except macOS ships unsigned: Linux +
-  Windows + plain darwin (`boxctl-darwin` build, not signed/notarized)
-  binaries with GPG-signed checksums, on a GitHub-hosted runner, needing
-  only the `GPG_PRIVATE_KEY` secret. The signed darwin build (quill
-  sign-and-notarize on a self-hosted Mac), the Homebrew cask, and the
-  Apple/`GORELEASER_GH_TOKEN` secrets are all present but commented out
-  in both files -- re-enable them together, not piecemeal (the cask needs
-  the darwin archives), and delete the unsigned `boxctl-darwin` build
-  when you do.
-- `.github/workflows/release-self-hosted-test.yml` — the same job with
-  `--skip=publish`, run by hand against an existing tag.
-- `.github/workflows/edge.yml` + `.goreleaser.edge.yml` — unsigned
-  rolling `edge` prerelease from every push to `main`, on a GitHub-hosted
-  runner. Same targets as a tagged release, Windows (amd64/arm64, zip)
-  included; `edge.yml`'s upload globs list the archive types, so a new
-  archive format there needs a new glob.
+- `scripts/release-build.sh vX.Y.Z | edge` — builds every target
+  (linux, darwin, windows; amd64, arm64) into `dist/`:
+  `boxctl-<os>-<arch>.tar.gz` (zip for Windows) with LICENSE, README.md
+  and the binary, and `checksums.txt`; the version is `v<tag>-<commit>`,
+  or for edge the next patch after the latest tag, plus `-edge`. The
+  install script depends on those names; the same script as onctl's.
+- `.github/workflows/release.yml` — tagged (`v*`) releases: the script,
+  then `checksums.txt` GPG-signed (`GPG_PRIVATE_KEY`, the only secret)
+  and the release created with generated notes, on a GitHub-hosted
+  runner. macOS ships unsigned; there's no Homebrew cask.
+- `.github/workflows/edge.yml` — unsigned rolling `edge` prerelease from
+  every push to `main`, built by the same script on a GitHub-hosted
+  runner and updated in place; its upload globs list the archive types,
+  so a new archive format there needs a new glob.
 
 - `.github/dependabot.yml` + `.github/workflows/dependabot-automerge.yml`
   — daily Go-module and Actions bumps; patch/minor ones get GitHub

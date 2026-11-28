@@ -1,21 +1,13 @@
 name: edge
 
 # Publishes an unsigned "edge" build of boxctl from the tip of main on
-# every push -- binaries carrying whatever just landed, without waiting
-# for a tagged release (release.yml's job, which this doesn't touch or
-# replace). Mirrors onctl's own edge.yml (github.com/cdalar/onctl):
-# uses GoReleaser's OSS --snapshot flag against a dedicated
-# .goreleaser.edge.yml, then this workflow updates a single rolling `edge`
-# prerelease/tag in place on every run, so there's always exactly
-# one, always-current release at a fixed URL
-# (github.com/boxctl-io/boxctl-cli/releases/tag/edge).
+# every push, without waiting for a tagged release (release.yml). It's one
+# rolling `edge` prerelease at a fixed URL
+# (github.com/boxctl-io/boxctl-cli/releases/tag/edge), updated in place:
+# its tag moved and its assets replaced.
 #
-# Runs on a plain GitHub-hosted ubuntu-latest runner -- unlike onctl's
-# self-hosted onctl-2 runner (needed there because building
-# aws-sdk-go-v2/service/ec2 three times in parallel OOMs that box),
-# boxctl's dependency set (cobra, gorilla/websocket, x/term) is far
-# lighter, so there's no need for --parallelism=1 or a self-hosted runner
-# here.
+# scripts/release-build.sh builds it, as it does tagged releases, the
+# same way onctl does. Runs on GitHub-hosted ubuntu-latest.
 
 on:
   push:
@@ -37,31 +29,17 @@ jobs:
         with:
           fetch-depth: 0
 
-      - name: Remove local non-semver tag refs
-        # See onctl's edge.yml for the full story: a stray rolling `edge`
-        # tag (or any other non-semver one) fetched by fetch-depth: 0 can
-        # confuse GoReleaser's git-describe-style version discovery into
-        # trying to `incpatch` a non-semver tag and failing outright.
-        # Deleting every tag that isn't `vX.Y.Z`-shaped (remote tags are
-        # untouched) avoids that regardless of which tag happens to be
-        # nearest HEAD.
-        run: |
-          for t in $(git tag -l); do
-            [[ "$t" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]] || git tag -d "$t"
-          done
-
       - name: Set up Go
         uses: actions/setup-go@v7
         with:
           go-version-file: go.mod
           check-latest: true
 
-      - name: Build snapshot artifacts
-        uses: goreleaser/goreleaser-action@v7.3.0
-        with:
-          distribution: goreleaser
-          version: "~> v2"
-          args: release --snapshot --clean -f .goreleaser.edge.yml --skip=publish
+      - name: Build the archives
+        # The same script as tagged releases (release.yml), so the two
+        # can't drift; edge's version is the next patch after the latest
+        # vX.Y.Z tag, plus -edge.
+        run: scripts/release-build.sh edge
 
       - name: Upload build artifacts
         uses: actions/upload-artifact@v6

@@ -33,10 +33,10 @@ clean:
 	rm -f $(BINARY_NAME) $(BINARY_NAME)-amd64 $(BINARY_NAME)-arm64
 	rm -rf dist
 
-# Build every release target locally into dist/ the way release.yml would,
-# minus publishing and GPG signing. Needs goreleaser.
+# Build every release target locally into dist/ the way edge.yml does,
+# minus publishing (scripts/release-build.sh).
 release-snapshot:
-	goreleaser release --snapshot --clean --skip=publish,sign
+	scripts/release-build.sh edge
 
 # Run against a local boxctl-vms (see README's "Testing locally")
 run: build
