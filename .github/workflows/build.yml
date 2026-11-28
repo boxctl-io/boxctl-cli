@@ -44,5 +44,11 @@ jobs:
       - name: Go Build
         run: go build -o /dev/null ./...
 
+      # Edge and tagged releases build every OS and arch with this script;
+      # running it here catches a Linux-only import, or a broken script,
+      # before it reaches main.
+      - name: Release build (every target)
+        run: scripts/release-build.sh v0.0.0-check
+
       - name: Go Test
         run: go test -v -count=1 -race -shuffle=on ./...

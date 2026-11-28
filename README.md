@@ -876,14 +876,11 @@ docs/media/              Screen recordings (terminal-output-preview: spinners an
 
 ### Releasing
 
-Push a `vX.Y.Z` tag and `.github/workflows/release.yml` does the rest via
-GoReleaser (`.goreleaser.yml`, mirroring onctl's) on the `onctl-4` runner:
-Linux (amd64/arm64), macOS (amd64/arm64, unsigned) and Windows (amd64/arm64)
-binaries are built, `checksums.txt` is GPG-signed, and the GitHub release
-is created. The signed macOS build (quill signing/notarization) and the
-Homebrew cask are kept commented out in both files until this repo has
-the Apple credentials and a Mac runner. Run the "release (self-hosted test)" workflow against
-an existing tag to dry-run all of that without publishing.
+Push a `vX.Y.Z` tag and `.github/workflows/release.yml` does the rest on
+a GitHub-hosted runner: `scripts/release-build.sh` builds Linux, macOS
+(unsigned) and Windows binaries for amd64 and arm64 into archives with
+`checksums.txt`, the checksums are GPG-signed, and the GitHub release is
+created. Edge builds (`edge.yml`) use the same script.
 `make release-snapshot` builds the same artifacts locally (unsigned,
 into `dist/`).
 
