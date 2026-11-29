@@ -11,6 +11,8 @@ import (
 	"time"
 
 	tea "github.com/charmbracelet/bubbletea"
+
+	boxrun "github.com/cdalar/onctl/pkg/run"
 )
 
 // `:prs`: the open pull requests of one GitHub repository, as `gh pr
@@ -72,7 +74,7 @@ func (m *tuiModel) listPRs() tea.Cmd {
 		return nil
 	}
 	if m.prsRepo == "" {
-		m.prsRepo = githubRepo(".")
+		m.prsRepo = boxrun.GitHubRepo(".")
 	}
 	if m.prsRepo == "" {
 		return m.fail("no GitHub repository here: `:prs owner/name`, or p on a repo in :repos")

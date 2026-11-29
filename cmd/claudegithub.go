@@ -79,22 +79,6 @@ func loginGitHubToken(ctx context.Context, box *boxSSH, token string) error {
 	return nil
 }
 
-// githubRepo is the project's GitHub repository as owner/name, from its
-// origin, or "".
-func githubRepo(dir string) string {
-	out, err := exec.Command("git", "-C", dir, "remote", "get-url", "origin").Output()
-	if err != nil {
-		return ""
-	}
-	url := strings.TrimSpace(string(out))
-	for _, prefix := range []string{"git@github.com:", "ssh://git@github.com/", "https://github.com/"} {
-		if rest, ok := strings.CutPrefix(url, prefix); ok {
-			return strings.TrimSuffix(rest, ".git")
-		}
-	}
-	return ""
-}
-
 // copyGitIdentity gives git on the box your user.name and user.email, so
 // Claude's commits there are yours and git doesn't refuse to commit.
 func copyGitIdentity(ctx context.Context, box *boxSSH, dir string) error {

@@ -198,7 +198,7 @@ func runClaude(cmd *cobra.Command, args []string) error {
 		if err != nil {
 			return err
 		}
-		if transcript, err = findTranscript(filepath.Join(home, ".claude", "projects"), claudeHandoff); err != nil {
+		if transcript, err = boxrun.FindTranscript(filepath.Join(home, ".claude", "projects"), claudeHandoff); err != nil {
 			return err
 		}
 	}
@@ -219,7 +219,7 @@ func runClaude(cmd *cobra.Command, args []string) error {
 	t, sess, err := openSession(ctx, cmd.Flags().Changed("idle-ttl"), func(box *boxSSH, sess workspace) {
 		inParallel(
 			func() {
-				configErr = copyClaudeConfig(ctx, box)
+				configErr = boxrun.CopyClaudeConfig(ctx, box, os.Stderr, uploads)
 				// The harness goes on top of your configuration, both into
 				// ~/.claude, so it must land after it -- never alongside.
 				harnessErr = applyHarness(ctx, box)
@@ -259,7 +259,7 @@ func runClaude(cmd *cobra.Command, args []string) error {
 		if running {
 			return fmt.Errorf("a Claude session is already running there -- attach with %s and quit it, then hand off again", workspaceAttachHint(sess, name))
 		}
-		if err := copyTranscript(ctx, box, sess.Dir, transcript, claudeHandoff); err != nil {
+		if err := boxrun.CopyTranscript(ctx, box, sess.Dir, transcript, claudeHandoff, os.Stderr); err != nil {
 			return err
 		}
 		args = append([]string{"--resume", claudeHandoff}, args...)
@@ -312,7 +312,7 @@ func openSession(ctx context.Context, setTTL bool, alongside func(*boxSSH, works
 		}
 		// A new box always gets the project: check its copy now, not
 		// after the box is made.
-		if err := checkCopy(dir); err != nil {
+		if err := boxrun.CheckCopy(dir, claudeForce); err != nil {
 			return nil, workspace{}, err
 		}
 		n, err := ephemeralBoxName(ctx, dir)
@@ -331,7 +331,7 @@ func openSession(ctx context.Context, setTTL bool, alongside func(*boxSSH, works
 	}
 	t.ephemeral = ephemeral
 	if t.needsCopy && !ephemeral {
-		if err := checkCopy(t.dir); err != nil {
+		if err := boxrun.CheckCopy(t.dir, claudeForce); err != nil {
 			t.end()
 			return nil, workspace{}, err
 		}
@@ -387,7 +387,7 @@ func prepareSession(ctx context.Context, t *claudeTarget, sess workspace) error 
 		// A git repository with an origin is cloned there, not copied:
 		// the default branch, plus a branch of the box's own to work on:
 		// a generated name's, or boxctl/<box name less the agent's>.
-		if url := cloneURL(dir); url != "" {
+		if url := boxrun.CloneURL(dir); url != "" {
 			branch := claudeBranch
 			if branch == "" {
 				branch = "boxctl/" + strings.TrimPrefix(name, agent.name+"-")
@@ -395,7 +395,7 @@ func prepareSession(ctx context.Context, t *claudeTarget, sess workspace) error 
 			if err := cloneProject(ctx, box, dir, url, branch); err != nil {
 				return err
 			}
-		} else if err := copyProject(ctx, box, dir); err != nil {
+		} else if err := boxrun.CopyProject(ctx, box, dir, os.Stderr, uploads); err != nil {
 			return err
 		}
 		if err := markProject(ctx, box, dir); err != nil {

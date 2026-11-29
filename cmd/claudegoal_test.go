@@ -8,6 +8,8 @@ import (
 	"reflect"
 	"strings"
 	"testing"
+
+	boxrun "github.com/cdalar/onctl/pkg/run"
 )
 
 func TestParseRepo(t *testing.T) {
@@ -60,7 +62,7 @@ func TestCloneScript(t *testing.T) {
 
 	// Cloned from a local repository rather than GitHub.
 	dir := filepath.Join(root, "box", "n")
-	script := cloneScript(origin, dir, "boxctl/x-ab12cd")
+	script := boxrun.CloneScript(origin, dir, "boxctl/x-ab12cd")
 	if out, err := exec.Command("sh", "-c", script).CombinedOutput(); err != nil {
 		t.Fatalf("%v: %s", err, out)
 	}

@@ -236,22 +236,6 @@ wait
 `
 }
 
-// cloneScript clones url's default branch into dir and branches. It
-// refuses a directory that's there: a --box that holds something already.
-// The clone fetches one branch, but maps them all, so that pushing
-// another one leaves a remote-tracking ref -- repoWorkPushed's evidence
-// that it's on GitHub. GIT_TERMINAL_PROMPT=0 makes a repository GitHub
-// answers 401 for (a mistyped name looks private) fail at once instead of
-// waiting for a username nobody can type, which would leave the box idle.
-func cloneScript(url, dir, branch string) string {
-	return `set -e
-[ ! -e ` + shellQuote(dir) + ` ] || { echo "` + dir + ` already exists on this box" >&2; exit 1; }
-mkdir -p "$(dirname ` + shellQuote(dir) + `)"
-GIT_TERMINAL_PROMPT=0 git clone -q --single-branch ` + shellQuote(url) + ` ` + shellQuote(dir) + `
-git -C ` + shellQuote(dir) + ` config remote.origin.fetch '+refs/heads/*:refs/remotes/origin/*'
-git -C ` + shellQuote(dir) + ` checkout -q -b ` + shellQuote(branch)
-}
-
 // reposToUse is the --repo values, or this directory's GitHub repository.
 func reposToUse() ([]string, error) {
 	if len(claudeRepos) > 0 {
@@ -261,7 +245,7 @@ func reposToUse() ([]string, error) {
 	if err != nil {
 		return nil, err
 	}
-	if repo := githubRepo(dir); repo != "" {
+	if repo := boxrun.GitHubRepo(dir); repo != "" {
 		return []string{repo}, nil
 	}
 	return nil, fmt.Errorf("--task/--issue needs a repository: pass --repo owner/name, or run it in a git repository whose origin is on GitHub (%s isn't)", dir)
@@ -337,7 +321,7 @@ func sessionLabels(kind, dir, branch string) map[string]string {
 	if len(dir) <= 255 {
 		labels["boxctl.project"] = dir
 	}
-	if repo := githubRepo(dir); repo != "" {
+	if repo := boxrun.GitHubRepo(dir); repo != "" {
 		labels["boxctl.repo"] = repo
 	}
 	if branch != "" {
@@ -499,7 +483,7 @@ func runRepo(cmd *cobra.Command, args []string) error {
 	}
 	for i, repo := range repos {
 		fmt.Fprintf(os.Stderr, "Cloning %s on %s...\n", repo, name)
-		clone := cloneScript("https://github.com/"+repo+".git", dirs[i], branch)
+		clone := boxrun.CloneScript("https://github.com/"+repo+".git", dirs[i], branch)
 		if claudePR != 0 {
 			clone = cloneBranchScript("https://github.com/"+repo+".git", dirs[i], branch)
 		}
@@ -510,7 +494,7 @@ func runRepo(cmd *cobra.Command, args []string) error {
 	if err := markProject(ctx, box, workDir); err != nil {
 		return err
 	}
-	if err := copyClaudeConfig(ctx, box); err != nil {
+	if err := boxrun.CopyClaudeConfig(ctx, box, os.Stderr, uploads); err != nil {
 		fmt.Fprintf(os.Stderr, "warning: couldn't copy your Claude configuration: %v\n", err)
 	}
 	if err := applyHarness(ctx, box); err != nil {
