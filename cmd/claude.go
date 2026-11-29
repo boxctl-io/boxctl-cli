@@ -47,10 +47,6 @@ const (
 	// use, and a detached Claude working on its own makes none, so a
 	// long unattended run wants a longer --idle-ttl.
 	claudeDefaultIdleTTL = time.Hour
-	// projectMarker on the box records which project it holds, so a box
-	// is never handed a second one by running boxctl claude --box from
-	// another directory.
-	projectMarker = "/root/.boxctl/project"
 )
 
 var (
@@ -377,7 +373,7 @@ func prepareSession(ctx context.Context, t *claudeTarget, sess workspace) error 
 	// Your git identity doesn't depend on the project being there yet, so
 	// it's set while the clone or copy runs.
 	identityErr := make(chan error, 1)
-	go func() { identityErr <- copyGitIdentity(ctx, box, dir) }()
+	go func() { identityErr <- boxrun.CopyGitIdentity(ctx, box, dir) }()
 	defer func() {
 		if err := <-identityErr; err != nil {
 			sayWarn("couldn't set your git identity on %s: %v", name, err)
@@ -398,7 +394,7 @@ func prepareSession(ctx context.Context, t *claudeTarget, sess workspace) error 
 		} else if err := boxrun.CopyProject(ctx, box, dir, os.Stderr, uploads); err != nil {
 			return err
 		}
-		if err := markProject(ctx, box, dir); err != nil {
+		if err := boxrun.MarkProject(ctx, box, dir); err != nil {
 			return err
 		}
 		t.needsCopy = false
@@ -631,7 +627,7 @@ func connectClaudeBox(ctx context.Context, name, dir string, create, setTTL bool
 	if err != nil {
 		return nil, created, err
 	}
-	key, err := ensureClaudeKey()
+	key, err := boxrun.EnsureKey()
 	if err != nil {
 		return nil, created, err
 	}
@@ -664,56 +660,21 @@ func connectClaudeBox(ctx context.Context, name, dir string, create, setTTL bool
 
 // checkProject reports whether dir still has to be copied to the box, or
 // the other project the box holds instead, and the multiplexer the box's
-// sessions run in ("" if none has started). A box from before the marker
-// existed is taken to hold whichever project it has at dir.
+// sessions run in ("" if none has started): pkg/run's check, with the
+// other project as a value.
 func checkProject(ctx context.Context, box *boxSSH, dir string) (needsCopy bool, other, boxMux string, err error) {
-	out, err := box.Output(ctx, projectCheckScript(dir))
-	status, boxMux := parseProjectCheck(string(out))
-	switch {
-	case err != nil:
-		return false, "", "", fmt.Errorf("checking %s's project: %w", box.Name, err)
-	case status == "copy":
-		return true, "", boxMux, nil
-	case status == "ok":
-		return false, "", boxMux, nil
-	case strings.HasPrefix(status, "other "):
-		return false, strings.TrimPrefix(status, "other "), boxMux, nil
-	default:
-		return false, "", "", fmt.Errorf("checking %s's project: unexpected %q", box.Name, status)
+	needsCopy, boxMux, err = boxrun.CheckProject(ctx, box, dir)
+	var op *boxrun.OtherProjectError
+	if errors.As(err, &op) {
+		return false, op.Project, boxMux, nil
 	}
-}
-
-// parseProjectCheck splits projectCheckScript's output: the project's
-// status on the first line, the box's multiplexer on the second.
-func parseProjectCheck(out string) (status, boxMux string) {
-	status, boxMux, _ = strings.Cut(strings.TrimSpace(out), "\n")
-	return strings.TrimSpace(status), strings.TrimSpace(boxMux)
+	return needsCopy, "", boxMux, err
 }
 
 // boxOnlyProject reports whether dir is where --repo clones on a box
 // (repoDirs): /root/<name> or the workspace, a path no project here has.
 func boxOnlyProject(dir string) bool {
 	return path.Dir(dir) == "/root" || dir == boxWorkspace
-}
-
-func projectCheckScript(dir string) string { return projectCheckScriptAt(projectMarker, dir) }
-
-func projectCheckScriptAt(marker, dir string) string {
-	d := shellQuote(dir)
-	return `m=` + shellQuote(marker) + `; s=copy
-if [ -s "$m" ] && [ "$(cat "$m")" != ` + d + ` ]; then s="other $(cat "$m")"
-elif [ -e ` + d + ` ]; then mkdir -p "$(dirname "$m")" && printf '%s' ` + d + ` >"$m"; s=ok; fi
-printf '%s\n' "$s"; cat ` + shellQuote(boxrun.MuxMarker) + ` 2>/dev/null || true`
-}
-
-// markProject records dir as the box's project, and lets boxctl claude
-// push update the branch checked out there (receive.denyCurrentBranch
-// updateInstead: the working tree follows the push, and git refuses it if
-// Claude has uncommitted changes, rather than overwriting them).
-func markProject(ctx context.Context, box *boxSSH, dir string) error {
-	d := shellQuote(dir)
-	return box.Run(ctx, `mkdir -p "$(dirname `+projectMarker+`)" && printf '%s' `+d+` >`+projectMarker+`
-[ ! -d `+d+`/.git ] || git -C `+d+` config receive.denyCurrentBranch updateInstead`, nil)
 }
 
 // projectDir is the git repository's top level, or the directory itself
@@ -801,28 +762,6 @@ func ensureClaudeBox(ctx context.Context, c *client.Client, name, dir string, cr
 	}
 	sp.finish(fmt.Sprintf("Created %s %s", bold(name), detail))
 	return true, nil
-}
-
-// ensureClaudeKey returns the private key boxctl uses for boxes it runs
-// Claude on -- the Claude Code plugin's key, so either tool can reach a
-// box the other set up -- generating it the first time.
-func ensureClaudeKey() (string, error) {
-	home, err := os.UserHomeDir()
-	if err != nil {
-		return "", err
-	}
-	key := filepath.Join(home, ".boxctl", "claude", "id_ed25519")
-	if _, err := os.Stat(key); err == nil {
-		return key, nil
-	}
-	if err := os.MkdirAll(filepath.Dir(key), 0o700); err != nil {
-		return "", err
-	}
-	out, err := exec.Command("ssh-keygen", "-q", "-t", "ed25519", "-N", "", "-C", "boxctl-claude", "-f", key).CombinedOutput()
-	if err != nil {
-		return "", fmt.Errorf("ssh-keygen: %w: %s", err, out)
-	}
-	return key, nil
 }
 
 // authorizeKey adds key's public half to the box's root authorized_keys

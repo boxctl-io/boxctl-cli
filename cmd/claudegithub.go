@@ -7,6 +7,8 @@ import (
 	"os"
 	"os/exec"
 	"strings"
+
+	boxrun "github.com/cdalar/onctl/pkg/run"
 )
 
 // GitHub credentials for Claude on a box -- docs/plans/claude-on-the-box.md
@@ -68,36 +70,9 @@ func readGitHubToken(ctx context.Context) (string, error) {
 // loginGitHubToken logs token in to gh on the box and makes gh git's
 // credential helper there.
 func loginGitHubToken(ctx context.Context, box *boxSSH, token string) error {
-	// /usr/bin/gh, not the wrapper older claude-agent images put first on
-	// PATH: it sets GH_TOKEN, and gh refuses to log in over that.
-	err := box.Run(ctx, `gh=/usr/bin/gh; [ -x "$gh" ] || gh=gh
-"$gh" auth login --hostname github.com --with-token && "$gh" auth setup-git --hostname github.com`, strings.NewReader(token+"\n"))
-	if err != nil {
-		return fmt.Errorf("storing the GitHub token on %s: %w", box.Name, err)
+	if err := boxrun.StoreGitHubToken(ctx, box, token); err != nil {
+		return err
 	}
 	fmt.Fprintf(os.Stderr, "Stored the GitHub token on %s.\n", box.Name)
 	return nil
-}
-
-// copyGitIdentity gives git on the box your user.name and user.email, so
-// Claude's commits there are yours and git doesn't refuse to commit.
-func copyGitIdentity(ctx context.Context, box *boxSSH, dir string) error {
-	var script []string
-	for _, key := range []string{"user.name", "user.email"} {
-		gitArgs := []string{"config", "--get", key}
-		if dir != "" { // "": whatever applies wherever you are
-			gitArgs = append([]string{"-C", dir}, gitArgs...)
-		}
-		out, err := exec.Command("git", gitArgs...).Output()
-		if err != nil {
-			continue
-		}
-		if v := strings.TrimSpace(string(out)); v != "" {
-			script = append(script, "git config --global "+key+" "+shellQuote(v))
-		}
-	}
-	if len(script) == 0 {
-		return nil
-	}
-	return box.Run(ctx, strings.Join(script, " && "), nil)
 }
