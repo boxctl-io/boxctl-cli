@@ -149,17 +149,20 @@ func issueGoal(repo string, number int, extra string) string {
 
 // goalPrompt is what Claude is told: the goal, then how the run ends. dirs
 // are the clones of repos (parallel slices); with more than one, Claude is in
-// the directory above them.
-func goalPrompt(goal string, repos, dirs []string, branch string) string {
+// the directory above them. Claude pushes and writes each pull request to
+// a file (prFiles) and the runner opens it, so the agent's instructions
+// don't depend on the forge or its CLI.
+func goalPrompt(goal string, repos, dirs []string, branch, goalDir string) string {
+	files := prFiles(goalDir, dirs)
 	if len(repos) == 1 {
 		return goal + `
 
 ---
-You're running unattended on a box, in a clone of ` + repos[0] + ` on the new branch ` + branch + `; nobody can answer questions, so make reasonable decisions and say what you assumed. When the task is done: commit your work, push the branch (git push -u origin ` + branch + `), and open a pull request with gh pr create. Its body must contain the task above, word for word, under "## Task", and a summary of what you changed and anything left undone under "## Summary". If you can't get anywhere, don't open a pull request: say why in your final answer.`
+You're running unattended on a box, in a clone of ` + repos[0] + ` on the new branch ` + branch + `; nobody can answer questions, so make reasonable decisions and say what you assumed. When the task is done: commit your work, push the branch (git push -u origin ` + branch + `), and write the pull request to ` + files[0] + `: its title on the first line, a blank line, then its body. The body must contain the task above, word for word, under "## Task", and a summary of what you changed and anything left undone under "## Summary". Don't open the pull request yourself: it's opened from that file once you finish. If you can't get anywhere, don't push or write the file: say why in your final answer.`
 	}
 	var list []string
 	for i, r := range repos {
-		list = append(list, "- "+r+", in "+dirs[i])
+		list = append(list, "- "+r+", in "+dirs[i]+"; its pull request goes in "+files[i])
 	}
 	return goal + `
 
@@ -167,7 +170,20 @@ You're running unattended on a box, in a clone of ` + repos[0] + ` on the new br
 You're running unattended on a box, in a directory that holds a clone of each of these repositories, every one on the new branch ` + branch + `:
 ` + strings.Join(list, "\n") + `
 
-Nobody can answer questions, so make reasonable decisions and say what you assumed. Change only the repositories the task needs. When the task is done, for each repository you changed: commit your work, push the branch (git -C <its directory> push -u origin ` + branch + `), and open a pull request there with gh pr create, run inside that repository's directory. Each pull request's body must contain the task above, word for word, under "## Task", and under "## Summary" what you changed in that repository and anything left undone; when the change spans repositories, also link the other pull requests there. Leave a repository you didn't change alone: no commit, no pull request. If you can't get anywhere, don't open any pull request: say why in your final answer.`
+Nobody can answer questions, so make reasonable decisions and say what you assumed. Change only the repositories the task needs. When the task is done, for each repository you changed: commit your work, push the branch (git -C <its directory> push -u origin ` + branch + `), and write its pull request to the file listed with it: the title on the first line, a blank line, then the body. Each body must contain the task above, word for word, under "## Task", and under "## Summary" what you changed in that repository and anything left undone; when the change spans repositories, also say which others it changes. Don't open the pull requests yourself: they're opened from those files once you finish. Leave a repository you didn't change alone: no commit, no push, no file. If you can't get anywhere, don't push or write any file: say why in your final answer.`
+}
+
+// prFiles is where Claude writes the pull request for each of dirs: pr.md
+// in goalDir for one repository, pr-<its directory's name>.md for several.
+func prFiles(goalDir string, dirs []string) []string {
+	if len(dirs) <= 1 {
+		return []string{goalDir + "/pr.md"}
+	}
+	files := make([]string, len(dirs))
+	for i, d := range dirs {
+		files[i] = goalDir + "/pr-" + path.Base(d) + ".md"
+	}
+	return files
 }
 
 // goalRun is one unattended run.
@@ -182,8 +198,9 @@ type goalRun struct {
 
 // runnerScript is the shell script the session runs: pick up the credentials, run
 // claude -p to the end, then find the pull request on the branch in each
-// repository and write down how it went. status.json's pr_url is the first
-// pull request, pr_urls all of them.
+// repository -- opening it from the file Claude wrote (prFiles) if Claude
+// pushed the branch and there's none yet -- and write down how it went.
+// status.json's pr_url is the first pull request, pr_urls all of them.
 func (g goalRun) runnerScript() string {
 	gh := `gh=/usr/bin/gh; [ -x "$gh" ] || gh=gh`
 	if g.gh != "" {
@@ -193,9 +210,9 @@ func (g goalRun) runnerScript() string {
 	if len(repoDirs) == 0 {
 		repoDirs = []string{g.dir}
 	}
-	var quotedDirs []string
-	for _, d := range repoDirs {
-		quotedDirs = append(quotedDirs, shellQuote(d))
+	var prFor []string
+	for i, f := range prFiles(g.goalDir, repoDirs) {
+		prFor = append(prFor, "pr_for "+shellQuote(repoDirs[i])+" "+shellQuote(f))
 	}
 	var extra []string
 	for _, a := range g.args {
@@ -222,12 +239,24 @@ cd ` + shellQuote(g.dir) + ` || { status failed "no project directory"; exit 1; 
 status running ""
 claude -p "$(cat "$d/prompt.txt")" --dangerously-skip-permissions --output-format stream-json --verbose ` + strings.Join(extra, " ") + ` >>"$d/claude.log" 2>&1
 rc=$?
-for r in ` + strings.Join(quotedDirs, " ") + `; do
-  u=$(cd "$r" 2>/dev/null && "$gh" pr list --head ` + shellQuote(g.branch) + ` --state all --json url --jq '.[0].url' 2>/dev/null)
+# pr_for dir file: the pull request on the branch in dir, opened from file
+# (or from the commits, with no file) when the run went well, the branch
+# is pushed and it has none yet. A follow-up's is there already.
+pr_for() {
+  u=$(cd "$1" 2>/dev/null && "$gh" pr list --head ` + shellQuote(g.branch) + ` --state all --json url --jq '.[0].url' 2>/dev/null)
+  if [ -z "$u" ] && [ "$rc" -eq 0 ] && git -C "$1" ls-remote --exit-code --heads origin ` + shellQuote(g.branch) + ` >/dev/null 2>&1; then
+    if [ -s "$2" ]; then
+      tail -n +3 "$2" >"$2.body"
+      u=$(cd "$1" && "$gh" pr create --head ` + shellQuote(g.branch) + ` --title "$(head -n 1 "$2")" --body-file "$2.body" 2>>"$d/pr.log" | tail -n 1)
+    else
+      u=$(cd "$1" && "$gh" pr create --head ` + shellQuote(g.branch) + ` --fill 2>>"$d/pr.log" | tail -n 1)
+    fi
+  fi
   if [ -n "$u" ]; then [ -n "$first" ] || first=$u; urls="$urls${urls:+,}\"$u\""; fi
-done
+}
+` + strings.Join(prFor, "\n") + `
 if [ "$rc" -ne 0 ]; then status failed "claude exited with status $rc"
-elif [ -z "$first" ]; then status failed "claude finished without opening a pull request"
+elif [ -z "$first" ]; then status failed "claude finished without a pull request: it pushed nothing, or opening one failed ($d/pr.log)"
 else status done ""
 fi
 # Let the reports finish before the session ends: the multiplexer hangs up on the
@@ -511,7 +540,7 @@ func runRepo(cmd *cobra.Command, args []string) error {
 	if err := boxrun.StageEnv(ctx, s.Box, sess, env); err != nil {
 		return fmt.Errorf("passing Claude its credentials: %w", err)
 	}
-	prompt := goalPrompt(goal, repos, dirs, branch)
+	prompt := goalPrompt(goal, repos, dirs, branch, g.goalDir)
 	if claudePR != 0 {
 		prompt = prGoalPrompt(goal, repos[0], claudePR, branch)
 	}
