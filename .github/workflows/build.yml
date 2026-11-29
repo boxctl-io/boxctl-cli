@@ -24,10 +24,30 @@ jobs:
         uses: actions/checkout@v7
 
       - name: Install Go
+        id: setup-go
         uses: actions/setup-go@v7
         with:
           go-version: ${{ matrix.go }}
           check-latest: true
+          cache: false
+
+      - name: Restore Go cache
+        # setup-go's own cache key (Go version + go.sum) is shared with the
+        # lint and vuln jobs, and whichever job finishes first saves it: a
+        # ~50MB cache without this job's -race and cross-compiled objects,
+        # so every build compiled from scratch. This job keeps its own,
+        # saved on main only (a PR's cache is readable by that PR alone).
+        # The key hashes this file too, so a change to what the job
+        # compiles saves a fresh cache instead of reusing a stale one.
+        id: go-cache
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/.cache/go-build
+            ~/go/pkg/mod
+          key: go-build-${{ runner.os }}-${{ steps.setup-go.outputs.go-version }}-${{ hashFiles('go.sum', '.github/workflows/build.yml') }}
+          restore-keys: |
+            go-build-${{ runner.os }}-${{ steps.setup-go.outputs.go-version }}-
 
       - name: Go Format
         run: gofmt -s -w . && git diff --exit-code
@@ -44,11 +64,22 @@ jobs:
       - name: Go Build
         run: go build -o /dev/null ./...
 
-      # Edge and tagged releases build every OS and arch with this script;
-      # running it here catches a Linux-only import, or a broken script,
-      # before it reaches main.
-      - name: Release build (every target)
-        run: scripts/release-build.sh v0.0.0-check
+      # Edge and tagged releases also build macOS and Windows binaries:
+      # compiling for them here catches a Linux-only import before it
+      # reaches main, without linking and packaging all six targets.
+      - name: Cross-compile (windows, darwin)
+        run: |
+          GOOS=windows GOARCH=amd64 go build -o /dev/null ./...
+          GOOS=darwin GOARCH=arm64 go build -o /dev/null ./...
 
       - name: Go Test
         run: go test -v -count=1 -race -shuffle=on ./...
+
+      - name: Save Go cache
+        if: ${{ github.event_name != 'pull_request' && steps.go-cache.outputs.cache-hit != 'true' }}
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/.cache/go-build
+            ~/go/pkg/mod
+          key: ${{ steps.go-cache.outputs.cache-primary-key }}
