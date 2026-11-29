@@ -12,7 +12,7 @@ import (
 	"text/tabwriter"
 	"time"
 
-	"github.com/boxctl-io/boxctl-cli/internal/backlog"
+	"github.com/cdalar/onctl/pkg/backlog"
 	"github.com/spf13/cobra"
 
 	boxrun "github.com/cdalar/onctl/pkg/run"

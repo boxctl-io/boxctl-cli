@@ -4,7 +4,7 @@ import (
 	"fmt"
 	"strings"
 
-	"github.com/boxctl-io/boxctl-cli/internal/backlog"
+	"github.com/cdalar/onctl/pkg/backlog"
 
 	tea "github.com/charmbracelet/bubbletea"
 	"github.com/charmbracelet/lipgloss"

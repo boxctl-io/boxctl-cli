@@ -7,7 +7,7 @@ import (
 
 	tea "github.com/charmbracelet/bubbletea"
 
-	"github.com/boxctl-io/boxctl-cli/internal/backlog"
+	"github.com/cdalar/onctl/pkg/backlog"
 )
 
 // `:runs`: the backlog's runs, going and ended (runs.go's rows), with a

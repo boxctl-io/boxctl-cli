@@ -7,7 +7,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/boxctl-io/boxctl-cli/internal/backlog"
+	"github.com/cdalar/onctl/pkg/backlog"
 	client "github.com/cdalar/onctl/pkg/boxesapi"
 	bspinner "github.com/charmbracelet/bubbles/spinner"
 	"github.com/charmbracelet/bubbles/textarea"

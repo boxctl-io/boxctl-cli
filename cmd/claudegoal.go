@@ -15,7 +15,7 @@ import (
 	"syscall"
 	"time"
 
-	"github.com/boxctl-io/boxctl-cli/internal/backlog"
+	"github.com/cdalar/onctl/pkg/backlog"
 	client "github.com/cdalar/onctl/pkg/boxesapi"
 	"github.com/spf13/cobra"
 
