@@ -7,7 +7,7 @@ import (
 	"time"
 
 	"github.com/boxctl-io/boxctl-cli/internal/backlog"
-	"github.com/boxctl-io/boxctl-cli/internal/client"
+	client "github.com/cdalar/onctl/pkg/boxesapi"
 )
 
 // A box's run kind comes from its boxctl.run label: an unattended run's

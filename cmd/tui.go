@@ -8,7 +8,7 @@ import (
 	"time"
 
 	"github.com/boxctl-io/boxctl-cli/internal/backlog"
-	"github.com/boxctl-io/boxctl-cli/internal/client"
+	client "github.com/cdalar/onctl/pkg/boxesapi"
 	bspinner "github.com/charmbracelet/bubbles/spinner"
 	"github.com/charmbracelet/bubbles/textarea"
 	"github.com/charmbracelet/bubbles/textinput"
@@ -116,7 +116,7 @@ func runTUIApp(app *tuiApp) error {
 		return fmt.Errorf("boxctl tui needs a terminal; use `boxctl ls` on a pipe")
 	}
 	// Restore polls with a spinner on stderr; the screen is ours.
-	client.QuietProgress()
+	quietProgress()
 	m := newTUI(newClient(), app)
 	// The runner claims the backlog only when a pass runs (once the board
 	// is shown), and release gives up only a claim it holds.

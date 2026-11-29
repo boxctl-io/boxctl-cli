@@ -9,7 +9,7 @@ import (
 	"os/signal"
 	"strings"
 
-	"github.com/boxctl-io/boxctl-cli/internal/client"
+	client "github.com/cdalar/onctl/pkg/boxesapi"
 	"github.com/boxctl-io/boxctl-cli/internal/config"
 
 	"github.com/spf13/cobra"

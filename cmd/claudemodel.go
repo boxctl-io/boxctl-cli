@@ -10,7 +10,7 @@ import (
 	"strings"
 	"unicode"
 
-	"github.com/boxctl-io/boxctl-cli/internal/client"
+	client "github.com/cdalar/onctl/pkg/boxesapi"
 	"github.com/boxctl-io/boxctl-cli/internal/config"
 )
 

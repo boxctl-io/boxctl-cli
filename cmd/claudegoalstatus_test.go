@@ -8,7 +8,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/boxctl-io/boxctl-cli/internal/client"
+	client "github.com/cdalar/onctl/pkg/boxesapi"
 )
 
 func TestParseGoalStatus(t *testing.T) {

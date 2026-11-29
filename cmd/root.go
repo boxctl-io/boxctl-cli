@@ -9,10 +9,11 @@ import (
 	"os"
 	"strings"
 
-	"github.com/boxctl-io/boxctl-cli/internal/client"
 	"github.com/boxctl-io/boxctl-cli/internal/config"
+	client "github.com/cdalar/onctl/pkg/boxesapi"
 
 	"github.com/spf13/cobra"
+	"golang.org/x/term"
 )
 
 // hostedDashboard is the hosted site's origin: the default of the
@@ -154,8 +155,22 @@ func Execute() error {
 // already loaded -- every leaf command's RunE calls this instead of
 // touching cfg directly.
 func newClient() *client.Client {
-	return client.New(cfg.APIURL, cfg.Token)
+	c := client.New(cfg.APIURL, cfg.Token)
+	if showProgress {
+		c.Progress = os.Stderr
+	}
+	return c
 }
+
+// showProgress: a client's progress lines (an upload's bytes, waiting for
+// a box to boot) go to stderr while it's a terminal -- redrawn with
+// carriage returns, they're only for one -- and until quietProgress.
+var showProgress = term.IsTerminal(int(os.Stderr.Fd()))
+
+// quietProgress turns the progress lines off for the rest of the
+// process, for a command that owns the terminal itself (the tui, whose
+// alternate screen they'd scribble over; the dashboard's log).
+func quietProgress() { showProgress = false }
 
 func init() {
 	rootCmd.PersistentFlags().StringVar(&apiURLFlag, "api-url", "", "override the boxctl API URL (default: "+config.DefaultAPIURL+", or "+apiEnv+", or what a previous login saved)")

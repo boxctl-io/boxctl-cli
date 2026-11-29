@@ -11,7 +11,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/boxctl-io/boxctl-cli/internal/client"
+	client "github.com/cdalar/onctl/pkg/boxesapi"
 )
 
 // execServer answers exec with each of codes in turn (the last one after

@@ -7,7 +7,7 @@ import (
 	"strings"
 	"sync"
 
-	"github.com/boxctl-io/boxctl-cli/internal/client"
+	client "github.com/cdalar/onctl/pkg/boxesapi"
 )
 
 // allBoxes is the magic <name> that makes rm/pause/resume act on every

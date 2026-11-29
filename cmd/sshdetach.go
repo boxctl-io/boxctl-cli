@@ -13,7 +13,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/boxctl-io/boxctl-cli/internal/client"
+	client "github.com/cdalar/onctl/pkg/boxesapi"
 )
 
 // `boxctl ssh <box> --detach -- cmd` / `--wait [id] [--follow]`: a command

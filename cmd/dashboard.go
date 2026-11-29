@@ -18,7 +18,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/boxctl-io/boxctl-cli/internal/client"
+	client "github.com/cdalar/onctl/pkg/boxesapi"
 	"github.com/gorilla/websocket"
 	"github.com/spf13/cobra"
 )
@@ -68,7 +68,7 @@ func runDashboard(ctx context.Context, port int, noBrowser bool) error {
 	if err != nil {
 		return fmt.Errorf("listening: %w", err)
 	}
-	client.QuietProgress() // Restore's spinner would write over our log lines
+	quietProgress() // Restore's spinner would write over our log lines
 	d, err := newDashboard(newClient(), ln.Addr().(*net.TCPAddr).Port)
 	if err != nil {
 		return err

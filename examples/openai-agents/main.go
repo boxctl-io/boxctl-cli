@@ -27,7 +27,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/boxctl-io/boxctl-cli/internal/client"
+	client "github.com/cdalar/onctl/pkg/boxesapi"
 	"github.com/boxctl-io/boxctl-cli/internal/config"
 	"github.com/gorilla/websocket"
 	"github.com/openai/openai-go/v3"
