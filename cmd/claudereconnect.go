@@ -76,5 +76,5 @@ func awaitBox(ctx context.Context, box *boxSSH, sess workspace) (running bool, e
 // the box can't be reached. Quietly: ssh's and the tunnel's complaints
 // would only repeat, under the spinner, that the network is down.
 func sessionAlive(ctx context.Context, box *boxSSH, sess workspace) (bool, error) {
-	return box.Reachable(ctx, mux.running(sess))
+	return box.Reachable(ctx, mux.Running(sess))
 }

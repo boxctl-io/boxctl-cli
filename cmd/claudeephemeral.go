@@ -61,7 +61,7 @@ func saveBoxWork(ctx context.Context, t *claudeTarget) bool {
 // There's no local checkout to fetch into, so otherwise the box is kept.
 func repoWorkPushed(ctx context.Context, t *claudeTarget) bool {
 	if sessionRunning(ctx, t.box, t.sess) {
-		sayNote("%s is still running on %s, so it's kept -- attach with: %s", agent.title, bold(t.name), t.sess.attachHint(t.name))
+		sayNote("%s is still running on %s, so it's kept -- attach with: %s", agent.title, bold(t.name), workspaceAttachHint(t.sess, t.name))
 		return false
 	}
 	out, err := t.box.Output(ctx, unpushedScript(t.repoDirs))

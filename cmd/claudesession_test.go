@@ -8,25 +8,27 @@ import (
 	"reflect"
 	"strings"
 	"testing"
+
+	boxrun "github.com/cdalar/onctl/pkg/run"
 )
 
 func TestWorkspace(t *testing.T) {
 	main := newWorkspace("/w/app", "")
-	if main.dir != "/w/app" || main.session != "claude" {
+	if main.Dir != "/w/app" || main.Session != "claude" {
 		t.Errorf("main: %+v", main)
 	}
-	if main.attachHint("claude-app") != "boxctl claude --box claude-app" {
-		t.Error(main.attachHint("claude-app"))
+	if workspaceAttachHint(main, "claude-app") != "boxctl claude --box claude-app" {
+		t.Error(workspaceAttachHint(main, "claude-app"))
 	}
 	auth := newWorkspace("/w/app", "auth")
-	if auth.dir != "/w/app@auth" || auth.session != "claude-auth" {
+	if auth.Dir != "/w/app@auth" || auth.Session != "claude-auth" {
 		t.Errorf("worktree: %+v", auth)
 	}
-	if auth.attachHint("claude-app") != "boxctl claude --box claude-app --workspace auth" {
-		t.Error(auth.attachHint("claude-app"))
+	if workspaceAttachHint(auth, "claude-app") != "boxctl claude --box claude-app --workspace auth" {
+		t.Error(workspaceAttachHint(auth, "claude-app"))
 	}
-	if auth.envFile() == main.envFile() || !strings.HasPrefix(auth.envFile(), "/run/") {
-		t.Errorf("env files: %s %s", main.envFile(), auth.envFile())
+	if auth.EnvFile() == main.EnvFile() || !strings.HasPrefix(auth.EnvFile(), "/run/") {
+		t.Errorf("env files: %s %s", main.EnvFile(), auth.EnvFile())
 	}
 }
 
@@ -36,8 +38,9 @@ func TestWorkspace(t *testing.T) {
 func TestSessionCommandTakesItsSecrets(t *testing.T) {
 	root := t.TempDir()
 	s := newWorkspace("/w/app", "auth")
+	s.Ephemeral = true // no shell after: just what claude sees
 	envFile := filepath.Join(root, "claude-auth.env")
-	line := strings.ReplaceAll(s.commandLine("", nil), shellQuote(s.envFile()), shellQuote(envFile))
+	line := strings.ReplaceAll(commandLine(s, "", nil), shellQuote(s.EnvFile()), shellQuote(envFile))
 	write(t, envFile, "export CLAUDE_CODE_OAUTH_TOKEN="+shellQuote("sk-ant-oat01-secret")+"\n")
 
 	bin := t.TempDir()
@@ -97,7 +100,7 @@ func TestClaudeStateScript(t *testing.T) {
 	}
 	home := t.TempDir()
 	write(t, filepath.Join(home, ".claude.json"), `{"numStartups":3,"projects":{"/other":{"x":1}}}`)
-	script := claudeStateScript([]string{"/w/app", "/w/app@auth"}, "dark", "sk-ant-api03-abcdefghijklmnopqrstuvwxyz")
+	script := boxrun.StateScript([]string{"/w/app", "/w/app@auth"}, "dark", "sk-ant-api03-abcdefghijklmnopqrstuvwxyz")
 	c := exec.Command("sh", "-c", script)
 	c.Env = append(os.Environ(), "HOME="+home)
 	if out, err := c.CombinedOutput(); err != nil {
@@ -117,7 +120,7 @@ func TestClaudeStateScript(t *testing.T) {
 		projects["/w/app"].(map[string]any)["hasTrustDialogAccepted"] != true ||
 		projects["/w/app@auth"].(map[string]any)["hasTrustDialogAccepted"] != true ||
 		projects["/other"] == nil ||
-		!reflect.DeepEqual(approved, []any{"defghijklmnopqrstuvwxyz"[3:]}) && !reflect.DeepEqual(approved, []any{apiKeySuffix("sk-ant-api03-abcdefghijklmnopqrstuvwxyz")}) {
+		!reflect.DeepEqual(approved, []any{"defghijklmnopqrstuvwxyz"[3:]}) && !reflect.DeepEqual(approved, []any{"sk-ant-api03-abcdefghijklmnopqrstuvwxyz"[19:]}) {
 		t.Fatalf("got %s", data)
 	}
 	if strings.Contains(string(data), "sk-ant-api03") {
@@ -141,15 +144,15 @@ func TestWorktreeScript(t *testing.T) {
 	run(t, proj, "git", "add", "-A")
 	run(t, proj, "git", "-c", "user.email=t@t", "-c", "user.name=t", "commit", "-qm", "init")
 
-	sh(t, worktreeScript(proj, "auth"))
-	if gitOut(t, workspaceDir(proj, "auth"), "branch", "--show-current") != "auth" {
+	sh(t, boxrun.WorktreeScript(proj, "auth"))
+	if gitOut(t, boxrun.WorkspaceDir(proj, "auth"), "branch", "--show-current") != "auth" {
 		t.Fatal("workspace worktree isn't on branch auth")
 	}
-	sh(t, worktreeScript(proj, "auth")) // again: already there, no error
+	sh(t, boxrun.WorktreeScript(proj, "auth")) // again: already there, no error
 	// An existing branch is checked out, not recreated.
 	run(t, proj, "git", "branch", "billing")
-	sh(t, worktreeScript(proj, "billing"))
-	if gitOut(t, workspaceDir(proj, "billing"), "branch", "--show-current") != "billing" {
+	sh(t, boxrun.WorktreeScript(proj, "billing"))
+	if gitOut(t, boxrun.WorkspaceDir(proj, "billing"), "branch", "--show-current") != "billing" {
 		t.Fatal("billing worktree")
 	}
 
@@ -162,7 +165,7 @@ func TestWorktreeScript(t *testing.T) {
 		t.Fatalf("worktrees %v, want %v", names, want)
 	}
 	branches := worktreeBranches(gitOut(t, proj, "worktree", "list", "--porcelain"))
-	if branches[workspaceDir(proj, "auth")] != "auth" {
+	if branches[boxrun.WorkspaceDir(proj, "auth")] != "auth" {
 		t.Errorf("branches %v", branches)
 	}
 }
@@ -195,11 +198,12 @@ func TestResolveWorkspace(t *testing.T) {
 // exec and ends in a shell, so the session outlives the agent.
 func TestSessionShellAfterExit(t *testing.T) {
 	s := newWorkspace("/w/app", "")
-	if strings.Contains(s.commandLine("", nil), "exec bash") {
+	s.Ephemeral = true
+	if strings.Contains(commandLine(s, "", nil), "exec bash") {
 		t.Error("an ephemeral session must end with the agent")
 	}
-	s.shellAfter = true
-	line := s.commandLine("", nil)
+	s.Ephemeral = false
+	line := commandLine(s, "", nil)
 	if !strings.Contains(line, "exec bash") || strings.Contains(line, "exec claude") {
 		t.Errorf("got %q", line)
 	}
@@ -211,9 +215,8 @@ func TestSessionShellAfterExit(t *testing.T) {
 // TestSessionContinueFallsBack: --continue with no conversation to resume
 // starts a fresh session instead of leaving the user at a shell.
 func TestSessionContinueFallsBack(t *testing.T) {
-	s := newWorkspace("/w/app", "")
-	s.shellAfter = true
-	line := s.commandLine("", []string{"--continue"})
+	s := newWorkspace("/w/app", "") // not Ephemeral: a shell after
+	line := commandLine(s, "", []string{"--continue"})
 	if !strings.Contains(line, "claude '--continue' || claude;") {
 		t.Errorf("got %q", line)
 	}
