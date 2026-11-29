@@ -187,28 +187,6 @@ func TestMuxNamed(t *testing.T) {
 	}
 }
 
-// TestProjectCheckReportsTheMux: the project check also says which
-// multiplexer the box's sessions run in, when one has started.
-func TestProjectCheckReportsTheMux(t *testing.T) {
-	marker, _ := boxPaths(t)
-	proj := t.TempDir()
-	projectMarker := filepath.Join(t.TempDir(), "project")
-	status, boxMux := parseProjectCheck(sh(t, projectCheckScriptAt(projectMarker, proj)))
-	if status != "ok" || boxMux != "" {
-		t.Errorf("before any session: %q %q", status, boxMux)
-	}
-	if err := os.MkdirAll(filepath.Dir(marker), 0o755); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(marker, []byte("herdr"), 0o644); err != nil {
-		t.Fatal(err)
-	}
-	status, boxMux = parseProjectCheck(sh(t, projectCheckScriptAt(projectMarker, proj)))
-	if status != "ok" || boxMux != "herdr" {
-		t.Errorf("with a herdr session: %q %q", status, boxMux)
-	}
-}
-
 // TestHerdrStartAfterServerRestart: a server started afresh restores
 // the old layout, so the start closes what it restored and makes the
 // session's workspace anew, rather than taking the restored shell for

@@ -28,32 +28,6 @@ func gitOut(t *testing.T, dir string, args ...string) string {
 	return strings.TrimSpace(string(out))
 }
 
-// TestProjectCheck runs the box-side project check for real.
-func TestProjectCheck(t *testing.T) {
-	boxPaths(t) // the check also cats the mux marker; keep it off the real one
-	root := t.TempDir()
-	marker := filepath.Join(root, "boxctl", "project")
-	proj := filepath.Join(root, "work", "my proj")
-
-	if got := sh(t, projectCheckScriptAt(marker, proj)); got != "copy" {
-		t.Fatalf("empty box: %q", got)
-	}
-	// After a copy (or on a box from before the marker): recorded.
-	if err := os.MkdirAll(proj, 0o755); err != nil {
-		t.Fatal(err)
-	}
-	if got := sh(t, projectCheckScriptAt(marker, proj)); got != "ok" {
-		t.Fatalf("project there: %q", got)
-	}
-	if b, _ := os.ReadFile(marker); string(b) != proj {
-		t.Fatalf("marker = %q", b)
-	}
-	other := filepath.Join(root, "elsewhere")
-	if got := sh(t, projectCheckScriptAt(marker, other)); got != "other "+proj {
-		t.Fatalf("another project: %q", got)
-	}
-}
-
 func TestGitSSHCommandLeavesTheHostToGit(t *testing.T) {
 	b := boxrun.NewSSH("x", "-i", "/k ey", "-o", "ProxyCommand='/b' ssh-proxy 'x'", "root@x")
 	got := b.GitSSHCommand()

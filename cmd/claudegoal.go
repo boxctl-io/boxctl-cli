@@ -478,7 +478,7 @@ func runRepo(cmd *cobra.Command, args []string) error {
 			return err
 		}
 	}
-	if err := copyGitIdentity(ctx, box, ""); err != nil {
+	if err := boxrun.CopyGitIdentity(ctx, box, ""); err != nil {
 		fmt.Fprintf(os.Stderr, "warning: couldn't set your git identity on %s: %v\n", name, err)
 	}
 	for i, repo := range repos {
@@ -491,7 +491,7 @@ func runRepo(cmd *cobra.Command, args []string) error {
 			return fmt.Errorf("cloning %s on %s: %w", repo, name, err)
 		}
 	}
-	if err := markProject(ctx, box, workDir); err != nil {
+	if err := boxrun.MarkProject(ctx, box, workDir); err != nil {
 		return err
 	}
 	if err := boxrun.CopyClaudeConfig(ctx, box, os.Stderr, uploads); err != nil {
