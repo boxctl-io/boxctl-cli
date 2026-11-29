@@ -6,6 +6,8 @@ import (
 	"path/filepath"
 	"strings"
 	"time"
+
+	boxrun "github.com/cdalar/onctl/pkg/run"
 )
 
 // An ephemeral run -- boxctl claude without --keep, --box,
@@ -41,7 +43,7 @@ func repoWorkPushed(ctx context.Context, t *claudeTarget) bool {
 		sayNote("%s is still running on %s, so it's kept -- attach with: %s", agent.title, bold(t.name), workspaceAttachHint(t.sess, t.name))
 		return false
 	}
-	out, err := t.box.Output(ctx, unpushedScript(t.repoDirs))
+	out, err := t.box.Output(ctx, boxrun.UnpushedScript(t.repoDirs))
 	if err != nil {
 		sayWarn("couldn't check %s for work that isn't on GitHub (%v), so it's kept: boxctl rm %s when you're done with it", t.name, err, t.name)
 		return false
@@ -51,28 +53,6 @@ func repoWorkPushed(ctx context.Context, t *claudeTarget) bool {
 		return false
 	}
 	return true
-}
-
-// unpushedScript prints a line for each thing in dirs that is only on
-// the box. It reads remote-tracking refs as the last push or fetch left
-// them, without asking GitHub: once you've detached there may be no
-// credentials to ask with, and a push updates them anyway. A dir that
-// was never cloned (setup failed first) is skipped.
-func unpushedScript(dirs []string) string {
-	quoted := make([]string, len(dirs))
-	for i, d := range dirs {
-		quoted[i] = shellQuote(d)
-	}
-	return `for d in ` + strings.Join(quoted, " ") + `; do
-  [ -d "$d/.git" ] || continue
-  ( cd "$d" || exit
-    [ -z "$(git status --porcelain)" ] || echo "$d: uncommitted changes"
-    [ -z "$(git stash list)" ] || echo "$d: stashed changes"
-    git for-each-ref --format='%(refname:short)' refs/heads | while read -r b; do
-      n=$(git rev-list --count "refs/heads/$b" --not --remotes=origin)
-      [ "$n" = 0 ] || echo "$d: $n commit(s) on $b not pushed"
-    done )
-done`
 }
 
 // end closes the ssh to t's box and, for an ephemeral run, saves its
