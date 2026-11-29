@@ -113,8 +113,8 @@ func cloneURL(dir string) string {
 // on. Nothing local goes: not uncommitted changes, not unpushed commits.
 // A private GitHub repository needs the token stored on the box first.
 func cloneProject(ctx context.Context, box *boxSSH, dir, url, branch string) error {
-	if err := box.run(ctx, cloneScript(url, dir, branch), nil); err != nil {
-		return fmt.Errorf("cloning %s on %s: %w", url, box.name, err)
+	if err := box.Run(ctx, cloneScript(url, dir, branch), nil); err != nil {
+		return fmt.Errorf("cloning %s on %s: %w", url, box.Name, err)
 	}
 	sayDone("Cloned %s %s", bold(strings.TrimSuffix(strings.TrimPrefix(url, "https://github.com/"), ".git")), dim("on branch "+branch))
 	return nil
@@ -258,7 +258,7 @@ func streamTar(ctx context.Context, box *boxSSH, remote string, progress *upload
 		}
 		pw.CloseWithError(err)
 	}()
-	err := box.run(ctx, remote, pr)
+	err := box.Run(ctx, remote, pr)
 	_ = pr.Close()
 	if progress != nil {
 		progress.finish(err == nil)
@@ -535,7 +535,7 @@ func copyTranscript(ctx context.Context, box *boxSSH, dir, jsonl, id string) err
 	}
 	files = append(files, sub...)
 	key := claudeProjectKey(dir)
-	fmt.Fprintf(os.Stderr, "Copying this session (%s) to %s...\n", id, box.name)
+	fmt.Fprintf(os.Stderr, "Copying this session (%s) to %s...\n", id, box.Name)
 	return streamTar(ctx, box, "mkdir -p ~/.claude/projects/"+shellQuote(key)+" && tar -xzf - -C ~/.claude/projects/"+shellQuote(key), nil,
 		func(tw *tar.Writer) error { return addFiles(tw, src, files) })
 }

@@ -6,6 +6,8 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+
+	boxrun "github.com/cdalar/onctl/pkg/run"
 )
 
 func sh(t *testing.T, script string) string {
@@ -131,8 +133,8 @@ func TestProjectCheck(t *testing.T) {
 }
 
 func TestGitSSHCommandLeavesTheHostToGit(t *testing.T) {
-	b := &boxSSH{name: "x", args: []string{"-i", "/k ey", "-o", "ProxyCommand='/b' ssh-proxy 'x'", "root@x"}}
-	got := b.gitSSHCommand()
+	b := boxrun.NewSSH("x", "-i", "/k ey", "-o", "ProxyCommand='/b' ssh-proxy 'x'", "root@x")
+	got := b.GitSSHCommand()
 	if strings.Contains(got, "root@x") {
 		t.Fatalf("%q includes the destination; git adds it from the URL", got)
 	}

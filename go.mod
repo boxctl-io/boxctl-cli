@@ -3,7 +3,7 @@ module github.com/boxctl-io/boxctl-cli
 go 1.26.10
 
 require (
-	github.com/cdalar/onctl v0.1.37
+	github.com/cdalar/onctl v0.1.38-0.20261129100431-9bfdcb36e5b2
 	github.com/charmbracelet/bubbles v1.0.0
 	github.com/charmbracelet/bubbletea v1.3.10
 	github.com/charmbracelet/lipgloss v1.1.0

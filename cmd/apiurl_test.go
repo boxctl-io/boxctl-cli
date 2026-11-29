@@ -14,8 +14,9 @@ func TestNewBoxSSHCarriesAPIURL(t *testing.T) {
 		if err != nil {
 			t.Skip(err)
 		}
-		for i, a := range b.args {
-			if i > 0 && b.args[i-1] == "-o" && strings.HasPrefix(a, "ProxyCommand=") {
+		args := b.Args()
+		for i, a := range args {
+			if i > 0 && args[i-1] == "-o" && strings.HasPrefix(a, "ProxyCommand=") {
 				return a
 			}
 		}

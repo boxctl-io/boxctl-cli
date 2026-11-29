@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"io"
 	"os"
 	"os/exec"
 	"os/signal"
@@ -18,6 +17,8 @@ import (
 
 	"github.com/boxctl-io/boxctl-cli/internal/client"
 	"github.com/spf13/cobra"
+
+	boxrun "github.com/cdalar/onctl/pkg/run"
 )
 
 // Running Claude Code itself on a box, with the project there -- see
@@ -224,12 +225,12 @@ func runClaude(cmd *cobra.Command, args []string) error {
 				harnessErr = applyHarness(ctx, box)
 			},
 			func() {
-				if setupErr = box.run(ctx, agent.setupScript(), nil); setupErr == nil {
+				if setupErr = box.Run(ctx, agent.setupScript(), nil); setupErr == nil {
 					sayDone("Installed %s", agent.title)
 				}
 			},
 			func() {
-				stateErr = box.run(ctx, claudeStateScript([]string{sess.dir}, localClaudeTheme(), apiKey), nil)
+				stateErr = box.Run(ctx, claudeStateScript([]string{sess.dir}, localClaudeTheme(), apiKey), nil)
 			},
 			func() { running = sessionRunning(ctx, box, sess) },
 		)
@@ -408,7 +409,7 @@ func prepareSession(ctx context.Context, t *claudeTarget, sess workspace) error 
 		}
 	}
 	if sess.name != "" {
-		if err := box.run(ctx, worktreeScript(dir, sess.name), nil); err != nil {
+		if err := box.Run(ctx, worktreeScript(dir, sess.name), nil); err != nil {
 			return fmt.Errorf("making the %s worktree on %s: %w", sess.name, name, err)
 		}
 	}
@@ -431,7 +432,7 @@ func inParallel(fns ...func()) {
 // sessionRunning reports whether sess's agent is running on the box, in
 // its multiplexer.
 func sessionRunning(ctx context.Context, box *boxSSH, sess workspace) bool {
-	return box.run(ctx, mux.running(sess), nil) == nil
+	return box.Run(ctx, mux.running(sess), nil) == nil
 }
 
 // startSession starts the agent in sess with --prompt and args, unless
@@ -449,7 +450,7 @@ func startSession(ctx context.Context, t *claudeTarget, sess workspace, running 
 	line := sess.commandLine(claudePrompt, args)
 	if claudeDetach {
 		if !running {
-			if err := t.box.run(ctx, mux.start(sess, line, true), nil); err != nil {
+			if err := t.box.Run(ctx, mux.start(sess, line, true), nil); err != nil {
 				return fmt.Errorf("starting %s on %s: %w", agent.title, t.name, err)
 			}
 		}
@@ -527,7 +528,7 @@ func resolveWorkspace() error {
 // session; errConnectionLost means you gave up on reconnecting, with
 // Claude still running there.
 func attachClaude(ctx context.Context, box *boxSSH, sess workspace, command string) error {
-	return reattach(ctx, box, sess, func() error { return box.attach(ctx, command) })
+	return reattach(ctx, box, sess, func() error { return box.Attach(ctx, command, nil, terminal) })
 }
 
 // claudeTarget is the project here and its box, reachable over ssh.
@@ -571,18 +572,18 @@ func openClaudeBox(ctx context.Context, create, setTTL bool) (*claudeTarget, err
 	needsCopy, other, boxMux, err := checkProject(ctx, box, dir)
 	switch {
 	case err != nil:
-		box.close()
+		box.Close()
 		return nil, err
 	case other != "" && claudeBox != "" && claudeProject == "" && boxOnlyProject(other):
 		// A --repo box: its clone exists only on the box, so there's no
 		// local directory to run from. --box alone means that one.
 		dir = other
 	case other != "":
-		box.close()
-		return nil, fmt.Errorf("%s holds %s, not %s -- run boxctl %s from there, or pick another box with --box", box.name, other, dir, agent.name)
+		box.Close()
+		return nil, fmt.Errorf("%s holds %s, not %s -- run boxctl %s from there, or pick another box with --box", box.Name, other, dir, agent.name)
 	}
 	if err := useBoxMux(ctx, box, dir, boxMux); err != nil {
-		box.close()
+		box.Close()
 		return nil, err
 	}
 	return &claudeTarget{dir: dir, name: name, box: box, needsCopy: needsCopy, created: created}, nil
@@ -598,7 +599,7 @@ func openClaudeBox(ctx context.Context, create, setTTL bool) (*claudeTarget, err
 func useBoxMux(ctx context.Context, box *boxSSH, dir, name string) error {
 	if name == "" && !muxExplicit && mux.name() != "tmux" {
 		t := tmuxMux{}
-		if box.run(ctx, t.running(newWorkspace(dir, claudeWorkspace)), nil) == nil {
+		if box.Run(ctx, t.running(newWorkspace(dir, claudeWorkspace)), nil) == nil {
 			mux = t
 		}
 		return nil
@@ -614,8 +615,8 @@ func useBoxMux(ctx context.Context, box *boxSSH, dir, name string) error {
 		mux = other
 		return nil
 	}
-	if box.run(ctx, other.running(newWorkspace(dir, claudeWorkspace)), nil) == nil {
-		return fmt.Errorf("%s is running in %s on %s -- attach with --mux %s, or quit it first", agent.title, name, box.name, name)
+	if box.Run(ctx, other.running(newWorkspace(dir, claudeWorkspace)), nil) == nil {
+		return fmt.Errorf("%s is running in %s on %s -- attach with --mux %s, or quit it first", agent.title, name, box.Name, name)
 	}
 	return nil
 }
@@ -654,8 +655,8 @@ func connectClaudeBox(ctx context.Context, name, dir string, create, setTTL bool
 	if err != nil {
 		return nil, created, err
 	}
-	if err := box.run(ctx, "true", nil); err != nil {
-		box.close()
+	if err := box.Run(ctx, "true", nil); err != nil {
+		box.Close()
 		return nil, created, fmt.Errorf("can't ssh into %s: %w", name, err)
 	}
 	return box, created, nil
@@ -666,11 +667,11 @@ func connectClaudeBox(ctx context.Context, name, dir string, create, setTTL bool
 // sessions run in ("" if none has started). A box from before the marker
 // existed is taken to hold whichever project it has at dir.
 func checkProject(ctx context.Context, box *boxSSH, dir string) (needsCopy bool, other, boxMux string, err error) {
-	out, err := box.output(ctx, projectCheckScript(dir))
+	out, err := box.Output(ctx, projectCheckScript(dir))
 	status, boxMux := parseProjectCheck(string(out))
 	switch {
 	case err != nil:
-		return false, "", "", fmt.Errorf("checking %s's project: %w", box.name, err)
+		return false, "", "", fmt.Errorf("checking %s's project: %w", box.Name, err)
 	case status == "copy":
 		return true, "", boxMux, nil
 	case status == "ok":
@@ -678,7 +679,7 @@ func checkProject(ctx context.Context, box *boxSSH, dir string) (needsCopy bool,
 	case strings.HasPrefix(status, "other "):
 		return false, strings.TrimPrefix(status, "other "), boxMux, nil
 	default:
-		return false, "", "", fmt.Errorf("checking %s's project: unexpected %q", box.name, status)
+		return false, "", "", fmt.Errorf("checking %s's project: unexpected %q", box.Name, status)
 	}
 }
 
@@ -711,7 +712,7 @@ printf '%s\n' "$s"; cat ` + shellQuote(muxMarker) + ` 2>/dev/null || true`
 // Claude has uncommitted changes, rather than overwriting them).
 func markProject(ctx context.Context, box *boxSSH, dir string) error {
 	d := shellQuote(dir)
-	return box.run(ctx, `mkdir -p "$(dirname `+projectMarker+`)" && printf '%s' `+d+` >`+projectMarker+`
+	return box.Run(ctx, `mkdir -p "$(dirname `+projectMarker+`)" && printf '%s' `+d+` >`+projectMarker+`
 [ ! -d `+d+`/.git ] || git -C `+d+` config receive.denyCurrentBranch updateInstead`, nil)
 }
 
@@ -843,24 +844,17 @@ func authorizeKey(ctx context.Context, c *client.Client, name, key string) error
 	return nil
 }
 
-// boxSSH runs ssh to one box: through `boxctl ssh-proxy`, as root, with
-// boxctl's key, and over one shared connection (ControlMaster) so each
-// step after the first costs a round trip, not a new tunnel and
+// boxSSH is ssh to one box: onctl's run.SSH, through `boxctl ssh-proxy`,
+// as root, with boxctl's key, over one shared connection (ControlMaster)
+// so each step after the first costs a round trip, not a new tunnel and
 // handshake.
-type boxSSH struct {
-	name string
-	args []string // everything before the remote command
-}
+type boxSSH = boxrun.SSH
 
 func newBoxSSH(name, key string) (*boxSSH, error) {
 	self, err := os.Executable()
 	if err != nil {
 		return nil, err
 	}
-	if _, err := exec.LookPath("ssh"); err != nil {
-		return nil, fmt.Errorf("boxctl %s needs ssh on this machine", agent.name)
-	}
-	control := filepath.Join(filepath.Dir(key), "cm-%C")
 	// ssh-proxy is a new process: without this it would go to the default
 	// server whatever --api-url this run was given. (The environment's
 	// BOXCTL_API_URL is inherited.)
@@ -868,96 +862,16 @@ func newBoxSSH(name, key string) (*boxSSH, error) {
 	if apiURLFlag != "" {
 		proxy += " --api-url " + shellQuote(apiURLFlag)
 	}
-	return &boxSSH{name: name, args: []string{
-		// None of the user's ssh config applies -- least of all macOS's
-		// SendEnv LC_*, which the box has no locales for.
-		"-F", "/dev/null",
-		"-i", key, "-o", "IdentitiesOnly=yes",
-		// The tunnel is already authenticated end to end (your boxctl
-		// token, over TLS to boxctl.io), and every box has fresh host
-		// keys, so there's nothing for known_hosts to add.
-		"-o", "StrictHostKeyChecking=no", "-o", "UserKnownHostsFile=/dev/null", "-o", "LogLevel=ERROR",
-		"-o", "ProxyCommand=" + proxy + " ssh-proxy --running " + shellQuote(name),
-		"-o", "ServerAliveInterval=30",
-		"-o", "ControlMaster=auto", "-o", "ControlPath=" + control, "-o", "ControlPersist=60s",
-		"root@" + name,
-	}}, nil
-}
-
-// run runs a command on the box, with stdin from in (nil for none) and
-// its output passed through to stderr.
-func (b *boxSSH) run(ctx context.Context, command string, in io.Reader) error {
-	cmd := exec.CommandContext(ctx, "ssh", append(append([]string{"-o", "BatchMode=yes"}, b.args...), command)...)
-	cmd.Stdin = in
-	cmd.Stdout, cmd.Stderr = os.Stderr, os.Stderr
-	return cmd.Run()
-}
-
-// output runs a command on the box and returns its stdout; stderr passes
-// through.
-func (b *boxSSH) output(ctx context.Context, command string) ([]byte, error) {
-	cmd := exec.CommandContext(ctx, "ssh", append(append([]string{"-o", "BatchMode=yes"}, b.args...), command)...)
-	cmd.Stderr = os.Stderr
-	return cmd.Output()
-}
-
-// streamTo runs a command on the box with its stdout going to w and its
-// stderr to ours, until it ends or ctx is cancelled.
-func (b *boxSSH) streamTo(ctx context.Context, command string, w io.Writer) error {
-	cmd := exec.CommandContext(ctx, "ssh", append(append([]string{"-o", "BatchMode=yes"}, b.args...), command)...)
-	cmd.Stdout, cmd.Stderr = w, os.Stderr
-	return cmd.Run()
-}
-
-// gitSSHCommand is ssh as git should run it to reach the box: everything
-// in b.args but the destination, which git adds from the remote's URL.
-func (b *boxSSH) gitSSHCommand() string {
-	words := []string{"ssh", "-o", "BatchMode=yes"}
-	for _, a := range b.args[:len(b.args)-1] {
-		words = append(words, shellQuote(a))
+	b, err := boxrun.NewBoxSSH(name, key, proxy+" ssh-proxy --running")
+	if err != nil {
+		return nil, err
 	}
-	return strings.Join(words, " ")
+	b.Stderr = os.Stderr
+	return b, nil
 }
 
-// attach runs command on the box with a terminal, returning when it ends.
-// It gets a connection of its own rather than sharing the control master,
-// so the keepalive settings in attachArgs are its own (a multiplexed
-// session has the master's): ssh takes the first value of an option it's
-// given, so ControlPath=none here beats the shared one in b.args.
-func (b *boxSSH) attach(ctx context.Context, command string) error {
-	cmd := exec.CommandContext(ctx, "ssh", b.attachArgs(command)...)
-	cmd.Stdin, cmd.Stdout, cmd.Stderr = os.Stdin, os.Stdout, os.Stderr
-	// The box has terminfo for the common terminals, not for every one
-	// (xterm-ghostty, xterm-kitty), and tmux won't start without it.
-	cmd.Env = append(os.Environ(), "TERM=xterm-256color")
-	err := cmd.Run()
-	var exitErr *exec.ExitError
-	if errors.As(err, &exitErr) {
-		if exitErr.ExitCode() == 255 {
-			// ssh's own failure: the connection dropped under the attach.
-			resetTerminal()
-			return errConnectionLost
-		}
-		// Detaching or quitting Claude ends ssh normally; anything else
-		// was already printed by ssh or the box.
-		return nil
-	}
-	return err
-}
-
-// attachArgs: a dead connection is given up on after 30s rather than
-// b.args' 90s (ssh takes an option's first value), so a train going
-// through a tunnel reconnects (see attachClaude) soon after it's out.
-func (b *boxSSH) attachArgs(command string) []string {
-	argv := []string{"-t", "-o", "ControlPath=none",
-		"-o", "ServerAliveInterval=10", "-o", "ServerAliveCountMax=3"}
-	return append(append(argv, b.args...), command)
-}
-
-// close ends the shared ssh connection.
-func (b *boxSSH) close() {
-	_ = exec.Command("ssh", append(append([]string{"-O", "exit"}, b.args[:len(b.args)-1]...), b.args[len(b.args)-1])...).Run()
-}
+// terminal is this process's stdio, for an attach.
+var terminal = boxrun.Stdio{In: os.Stdin, Out: os.Stdout, Err: os.Stderr}
 
 // shellQuote quotes s for a POSIX shell.
 func shellQuote(s string) string {

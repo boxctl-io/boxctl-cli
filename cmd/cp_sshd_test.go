@@ -12,6 +12,8 @@ import (
 	"path/filepath"
 	"testing"
 	"time"
+
+	boxrun "github.com/cdalar/onctl/pkg/run"
 )
 
 // throwawaySSHD starts a real sshd on a free localhost port, accepting one
@@ -83,12 +85,12 @@ Subsystem sftp internal-sftp
 	for i := 0; i < 50; i++ {
 		if c, err := net.Dial("tcp", fmt.Sprintf("127.0.0.1:%d", port)); err == nil {
 			_ = c.Close()
-			b := &boxSSH{name: "localhost", args: []string{
+			b := boxrun.NewSSH("localhost",
 				"-F", "/dev/null", "-i", client, "-o", "IdentitiesOnly=yes",
 				"-o", "StrictHostKeyChecking=no", "-o", "UserKnownHostsFile=/dev/null", "-o", "LogLevel=ERROR",
-				"-o", fmt.Sprintf("Port=%d", port), u.Username + "@127.0.0.1",
-			}}
-			if b.run(context.Background(), "true", nil) != nil {
+				"-o", fmt.Sprintf("Port=%d", port), u.Username+"@127.0.0.1",
+			)
+			if b.Run(context.Background(), "true", nil) != nil {
 				t.Skipf("can't ssh into the throwaway sshd: %s", log.String())
 			}
 			return b

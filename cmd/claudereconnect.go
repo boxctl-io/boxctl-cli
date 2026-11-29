@@ -4,16 +4,15 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"os"
-	"os/exec"
 	"time"
 
-	"golang.org/x/term"
+	boxrun "github.com/cdalar/onctl/pkg/run"
 )
 
-// errConnectionLost: ssh lost its connection to the box (its exit status
-// 255), as opposed to the session ending or you detaching.
-var errConnectionLost = errors.New("connection to the box lost")
+// errConnectionLost: ssh lost its connection to the box, as opposed to
+// the session ending or you detaching -- what run.SSH.Attach returns,
+// with the terminal reset.
+var errConnectionLost = boxrun.ErrConnectionLost
 
 // reconnectProbeTimeout bounds one check whether the box is reachable
 // again, so a connection that hangs rather than fails is retried.
@@ -40,10 +39,10 @@ func reattach(ctx context.Context, box *boxSSH, sess workspace, attach func() er
 			return errConnectionLost
 		}
 		if !running {
-			sayNote("%s ended on %s while the connection was down", agent.title, box.name)
+			sayNote("%s ended on %s while the connection was down", agent.title, box.Name)
 			return nil
 		}
-		sayDone("Reconnected to %s", bold(box.name))
+		sayDone("Reconnected to %s", bold(box.Name))
 	}
 }
 
@@ -52,8 +51,8 @@ func reattach(ctx context.Context, box *boxSSH, sess workspace, attach func() er
 // cancelled.
 func awaitBox(ctx context.Context, box *boxSSH, sess workspace) (running bool, err error) {
 	// The shared connection rode the same tunnel: start a new one.
-	box.close()
-	sp := startSpinner(fmt.Sprintf("Lost the connection to %s -- reconnecting (Ctrl-C to stop)", bold(box.name)))
+	box.Close()
+	sp := startSpinner(fmt.Sprintf("Lost the connection to %s -- reconnecting (Ctrl-C to stop)", bold(box.Name)))
 	delay := time.Second
 	for {
 		probe, cancel := context.WithTimeout(ctx, reconnectProbeTimeout)
@@ -65,7 +64,7 @@ func awaitBox(ctx context.Context, box *boxSSH, sess workspace) (running bool, e
 		}
 		select {
 		case <-ctx.Done():
-			sp.fail("Stopped reconnecting to " + bold(box.name))
+			sp.fail("Stopped reconnecting to " + bold(box.Name))
 			return false, ctx.Err()
 		case <-time.After(delay):
 		}
@@ -77,27 +76,5 @@ func awaitBox(ctx context.Context, box *boxSSH, sess workspace) (running bool, e
 // the box can't be reached. Quietly: ssh's and the tunnel's complaints
 // would only repeat, under the spinner, that the network is down.
 func sessionAlive(ctx context.Context, box *boxSSH, sess workspace) (bool, error) {
-	argv := append(append([]string{"-o", "BatchMode=yes", "-o", "ConnectTimeout=15"}, box.args...),
-		mux.running(sess))
-	err := exec.CommandContext(ctx, "ssh", argv...).Run()
-	var exitErr *exec.ExitError
-	if errors.As(err, &exitErr) && exitErr.ExitCode() != 255 {
-		return false, nil // reached the box; no such session
-	}
-	return err == nil, err
-}
-
-// terminalReset turns off what a full-screen program on the box (Claude,
-// tmux) turns on in your terminal and couldn't turn off when the
-// connection dropped under it: mouse reporting -- left on, moving the
-// mouse types escape codes like 35;94;27M at your prompt -- focus events
-// and bracketed paste; and leaves the alternate screen, cursor shown.
-const terminalReset = "\x1b[?1000l\x1b[?1002l\x1b[?1003l\x1b[?1006l\x1b[?1015l" +
-	"\x1b[?1004l\x1b[?2004l\x1b[?1049l\x1b[?25h"
-
-// resetTerminal writes terminalReset, if stdout is a terminal.
-func resetTerminal() {
-	if term.IsTerminal(int(os.Stdout.Fd())) {
-		_, _ = os.Stdout.WriteString(terminalReset)
-	}
+	return box.Reachable(ctx, mux.running(sess))
 }

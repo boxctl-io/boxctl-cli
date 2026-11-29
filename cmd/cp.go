@@ -52,7 +52,7 @@ if that exists; "dir/." copies a directory's contents.`,
 		if err != nil {
 			return err
 		}
-		defer box.close()
+		defer box.Close()
 		return plan.run(cmd.Context(), box)
 	}),
 }
@@ -127,14 +127,14 @@ func (p *cpPlan) run(ctx context.Context, box *boxSSH) error {
 		if st.IsDir() && !p.recursive {
 			return fmt.Errorf("%s is a directory -- use -r", p.local)
 		}
-	} else if !p.recursive && box.run(ctx, "test -d "+shellQuote(p.remote), nil) == nil {
+	} else if !p.recursive && box.Run(ctx, "test -d "+shellQuote(p.remote), nil) == nil {
 		return fmt.Errorf("%s:%s is a directory -- use -r", p.box, p.remote)
 	}
-	return box.copy(ctx, p)
+	return scpCopy(ctx, box, p)
 }
 
-// sshOpts is b.args without the destination, for scp.
-func (b *boxSSH) sshOpts() []string { return b.args[:len(b.args)-1] }
+// sshOpts is b's ssh options without the destination, for scp.
+func sshOpts(b *boxSSH) []string { a := b.Args(); return a[:len(a)-1] }
 
 // localArg makes a local path safe to hand to scp: one that starts with
 // "-" would be an option, and one with a colon before any "/" would be a
@@ -154,15 +154,16 @@ func localArg(s string, windows bool) string {
 }
 
 // scpArgs is the whole argument vector of the scp that does a copy.
-func (b *boxSSH) scpArgs(p *cpPlan, quiet, windows bool) []string {
-	args := append([]string{"-o", "BatchMode=yes"}, b.sshOpts()...)
+func scpArgs(b *boxSSH, p *cpPlan, quiet, windows bool) []string {
+	args := append([]string{"-o", "BatchMode=yes"}, sshOpts(b)...)
 	if p.recursive {
 		args = append(args, "-r")
 	}
 	if quiet {
 		args = append(args, "-q")
 	}
-	remote := b.args[len(b.args)-1] + ":" + p.remote
+	all := b.Args()
+	remote := all[len(all)-1] + ":" + p.remote
 	local := localArg(p.local, windows)
 	if p.upload {
 		return append(args, "--", local, remote)
@@ -170,11 +171,11 @@ func (b *boxSSH) scpArgs(p *cpPlan, quiet, windows bool) []string {
 	return append(args, "--", remote, local)
 }
 
-func (b *boxSSH) copy(ctx context.Context, p *cpPlan) error {
+func scpCopy(ctx context.Context, b *boxSSH, p *cpPlan) error {
 	if _, err := exec.LookPath("scp"); err != nil {
 		return errors.New("boxctl cp needs scp on this machine")
 	}
-	cmd := exec.CommandContext(ctx, "scp", b.scpArgs(p, !isTTY(), runtime.GOOS == "windows")...)
+	cmd := exec.CommandContext(ctx, "scp", scpArgs(b, p, !isTTY(), runtime.GOOS == "windows")...)
 	cmd.Stdin, cmd.Stdout, cmd.Stderr = nil, os.Stderr, os.Stderr
 	if err := cmd.Run(); err != nil {
 		return fmt.Errorf("copying with scp: %w", err)
@@ -234,7 +235,7 @@ boxctl's ssh key on the box.`,
 		if err != nil {
 			return err
 		}
-		defer box.close()
+		defer box.Close()
 		return fetchEvidence(cmd.Context(), box, args[0], dest, own)
 	}),
 }
@@ -250,7 +251,7 @@ const evidenceMarker = ".boxctl-evidence"
 // into place. own says dest is the default ./evidence/<box>, which is
 // always replaced; another dir only if it's empty or an earlier fetch.
 func fetchEvidence(ctx context.Context, box *boxSSH, name, dest string, own bool) error {
-	if box.run(ctx, "test -d "+boxEvidenceDir, nil) != nil {
+	if box.Run(ctx, "test -d "+boxEvidenceDir, nil) != nil {
 		return fmt.Errorf("%s has no %s", name, boxEvidenceDir)
 	}
 	absDest, err := filepath.Abs(dest)
@@ -281,7 +282,7 @@ func fetchEvidence(ctx context.Context, box *boxSSH, name, dest string, own bool
 
 	pr, pw := io.Pipe()
 	go func() {
-		pw.CloseWithError(box.streamTo(ctx, "tar -C "+boxEvidenceDir+" -cf - .", pw))
+		pw.CloseWithError(box.StreamTo(ctx, "tar -C "+boxEvidenceDir+" -cf - .", pw))
 	}()
 	files, skipped, extractErr := extractTar(pr, tmp)
 	_, _ = io.Copy(io.Discard, pr) // let ssh finish

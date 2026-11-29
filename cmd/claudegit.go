@@ -82,7 +82,7 @@ func claudeFetch(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
-	defer t.box.close()
+	defer t.box.Close()
 	return fetchBox(ctx, t)
 }
 
@@ -98,7 +98,7 @@ func fetchBox(ctx context.Context, t *claudeGitTarget) error {
 	refspecs := []string{"+refs/heads/*:refs/remotes/" + boxRemote + "/*"}
 	var withWip []string
 	for _, w := range worktrees {
-		out, err := t.box.output(ctx, wipSnapshotScript(w.dir, w.wipRef()))
+		out, err := t.box.Output(ctx, wipSnapshotScript(w.dir, w.wipRef()))
 		if err != nil {
 			return fmt.Errorf("snapshotting the uncommitted work in %s on %s: %w", w.dir, t.name, err)
 		}
@@ -138,9 +138,9 @@ func claudePush(ctx context.Context, refspecs []string) error {
 	if err != nil {
 		return err
 	}
-	defer t.box.close()
+	defer t.box.Close()
 	// Boxes from before boxctl set this when copying a project.
-	if err := t.box.run(ctx, "git -C "+shellQuote(t.dir)+" config receive.denyCurrentBranch updateInstead", nil); err != nil {
+	if err := t.box.Run(ctx, "git -C "+shellQuote(t.dir)+" config receive.denyCurrentBranch updateInstead", nil); err != nil {
 		return err
 	}
 	if len(refspecs) == 0 {
@@ -171,12 +171,12 @@ func openClaudeGit(ctx context.Context) (*claudeGitTarget, error) {
 		return nil, err
 	}
 	if t.needsCopy {
-		t.box.close()
+		t.box.Close()
 		return nil, fmt.Errorf("%s doesn't have %s yet -- run boxctl %s first", t.name, t.dir, agent.name)
 	}
 	g := &claudeGitTarget{t}
 	if err := g.ensureRemote(ctx); err != nil {
-		t.box.close()
+		t.box.Close()
 		return nil, err
 	}
 	return g, nil
@@ -205,7 +205,7 @@ func (g *claudeGitTarget) ensureRemote(ctx context.Context) error {
 // git runs git here with the box's ssh, its output passed through.
 func (g *claudeGitTarget) git(ctx context.Context, args ...string) error {
 	cmd := exec.CommandContext(ctx, "git", append([]string{"-C", g.dir}, args...)...)
-	cmd.Env = append(os.Environ(), "GIT_SSH_COMMAND="+g.box.gitSSHCommand())
+	cmd.Env = append(os.Environ(), "GIT_SSH_COMMAND="+g.box.GitSSHCommand())
 	cmd.Stdout, cmd.Stderr = os.Stderr, os.Stderr
 	return cmd.Run()
 }
@@ -232,9 +232,9 @@ func (w boxWorktree) wipName() string {
 // boxWorktrees lists the project's main checkout and its workspaces' worktrees
 // on the box.
 func boxWorktrees(ctx context.Context, box *boxSSH, project string) ([]boxWorktree, error) {
-	out, err := box.output(ctx, "git -C "+shellQuote(project)+" worktree list --porcelain")
+	out, err := box.Output(ctx, "git -C "+shellQuote(project)+" worktree list --porcelain")
 	if err != nil {
-		return nil, fmt.Errorf("listing worktrees on %s: %w", box.name, err)
+		return nil, fmt.Errorf("listing worktrees on %s: %w", box.Name, err)
 	}
 	return parseWorktrees(string(out), project), nil
 }
