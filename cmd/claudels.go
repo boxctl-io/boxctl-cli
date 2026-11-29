@@ -164,11 +164,11 @@ func listBoxSessions(ctx context.Context, tw *tabwriter.Writer, dir string) (int
 	porcelain, sessions, _ := strings.Cut(string(out), "--sessions--")
 	branches := worktreeBranches(porcelain)
 	activity := mux.ParseList(sessions)
-	worktrees := parseWorktrees(porcelain, dir)
-	sort.SliceStable(worktrees, func(i, j int) bool { return worktrees[i].name < worktrees[j].name })
+	worktrees := boxrun.ParseWorktrees(porcelain, dir)
+	sort.SliceStable(worktrees, func(i, j int) bool { return worktrees[i].Name < worktrees[j].Name })
 	for _, w := range worktrees {
-		s := newWorkspace(dir, w.name)
-		name := w.name
+		s := newWorkspace(dir, w.Name)
+		name := w.Name
 		if name == "" {
 			name = "(main)"
 		}
@@ -176,7 +176,7 @@ func listBoxSessions(ctx context.Context, tw *tabwriter.Writer, dir string) (int
 		if a, ok := activity[s.Session]; ok {
 			state, active = "running", a
 		}
-		branch := branches[w.dir]
+		branch := branches[w.Dir]
 		if branch == "" {
 			branch = "-"
 		}

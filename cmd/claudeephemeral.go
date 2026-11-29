@@ -7,6 +7,8 @@ import (
 	"path/filepath"
 	"strings"
 	"time"
+
+	boxrun "github.com/cdalar/onctl/pkg/run"
 )
 
 // An ephemeral run -- boxctl claude without --keep, --box,
@@ -41,7 +43,7 @@ func saveBoxWork(ctx context.Context, t *claudeTarget) bool {
 	}
 	g := &claudeGitTarget{t}
 	sp := startSpinner("Fetching " + bold(t.name) + "'s work")
-	err := g.ensureRemote(ctx)
+	err := boxrun.EnsureRemote(ctx, g.box, g.dir)
 	if err == nil {
 		err = fetchBox(ctx, g)
 	}
