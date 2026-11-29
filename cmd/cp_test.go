@@ -11,6 +11,8 @@ import (
 	"reflect"
 	"strings"
 	"testing"
+
+	boxrun "github.com/cdalar/onctl/pkg/run"
 )
 
 func TestParseCp(t *testing.T) {
@@ -95,7 +97,7 @@ func TestCopyDirectoryNeedsR(t *testing.T) {
 }
 
 func TestScpArgs(t *testing.T) {
-	b := &boxSSH{name: "x", args: []string{"-F", "/dev/null", "-o", "ProxyCommand=a b", "root@claude-x"}}
+	b := boxrun.NewSSH("x", "-F", "/dev/null", "-o", "ProxyCommand=a b", "root@claude-x")
 	pre := []string{"-o", "BatchMode=yes", "-F", "/dev/null", "-o", "ProxyCommand=a b"}
 	cases := []struct {
 		p       cpPlan
@@ -113,7 +115,7 @@ func TestScpArgs(t *testing.T) {
 	}
 	for _, c := range cases {
 		want := append(append([]string{}, pre...), c.tail...)
-		if got := b.scpArgs(&c.p, c.quiet, c.windows); !reflect.DeepEqual(got, want) {
+		if got := scpArgs(b, &c.p, c.quiet, c.windows); !reflect.DeepEqual(got, want) {
 			t.Errorf("%+v:\n got %q\nwant %q", c.p, got, want)
 		}
 	}

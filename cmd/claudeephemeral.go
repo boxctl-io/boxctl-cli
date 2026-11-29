@@ -64,7 +64,7 @@ func repoWorkPushed(ctx context.Context, t *claudeTarget) bool {
 		sayNote("%s is still running on %s, so it's kept -- attach with: %s", agent.title, bold(t.name), t.sess.attachHint(t.name))
 		return false
 	}
-	out, err := t.box.output(ctx, unpushedScript(t.repoDirs))
+	out, err := t.box.Output(ctx, unpushedScript(t.repoDirs))
 	if err != nil {
 		sayWarn("couldn't check %s for work that isn't on GitHub (%v), so it's kept: boxctl rm %s when you're done with it", t.name, err, t.name)
 		return false
@@ -112,7 +112,7 @@ func (t *claudeTarget) end() {
 		}
 		cancel()
 	}
-	t.box.close()
+	t.box.Close()
 	if discard {
 		discardBox(t.name)
 	}

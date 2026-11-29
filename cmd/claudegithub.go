@@ -70,12 +70,12 @@ func readGitHubToken(ctx context.Context) (string, error) {
 func loginGitHubToken(ctx context.Context, box *boxSSH, token string) error {
 	// /usr/bin/gh, not the wrapper older claude-agent images put first on
 	// PATH: it sets GH_TOKEN, and gh refuses to log in over that.
-	err := box.run(ctx, `gh=/usr/bin/gh; [ -x "$gh" ] || gh=gh
+	err := box.Run(ctx, `gh=/usr/bin/gh; [ -x "$gh" ] || gh=gh
 "$gh" auth login --hostname github.com --with-token && "$gh" auth setup-git --hostname github.com`, strings.NewReader(token+"\n"))
 	if err != nil {
-		return fmt.Errorf("storing the GitHub token on %s: %w", box.name, err)
+		return fmt.Errorf("storing the GitHub token on %s: %w", box.Name, err)
 	}
-	fmt.Fprintf(os.Stderr, "Stored the GitHub token on %s.\n", box.name)
+	fmt.Fprintf(os.Stderr, "Stored the GitHub token on %s.\n", box.Name)
 	return nil
 }
 
@@ -115,5 +115,5 @@ func copyGitIdentity(ctx context.Context, box *boxSSH, dir string) error {
 	if len(script) == 0 {
 		return nil
 	}
-	return box.run(ctx, strings.Join(script, " && "), nil)
+	return box.Run(ctx, strings.Join(script, " && "), nil)
 }

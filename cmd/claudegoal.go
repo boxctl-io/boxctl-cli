@@ -483,7 +483,7 @@ func runRepo(cmd *cobra.Command, args []string) error {
 			t.end()
 			return
 		}
-		box.close()
+		box.Close()
 		discardBox(name)
 	}()
 
@@ -501,7 +501,7 @@ func runRepo(cmd *cobra.Command, args []string) error {
 		if claudePR != 0 {
 			clone = cloneBranchScript("https://github.com/"+repo+".git", dirs[i], branch)
 		}
-		if err := box.run(ctx, clone, nil); err != nil {
+		if err := box.Run(ctx, clone, nil); err != nil {
 			return fmt.Errorf("cloning %s on %s: %w", repo, name, err)
 		}
 	}
@@ -514,10 +514,10 @@ func runRepo(cmd *cobra.Command, args []string) error {
 	if err := applyHarness(ctx, box); err != nil {
 		return err
 	}
-	if err := box.run(ctx, agent.setupScript(), nil); err != nil {
+	if err := box.Run(ctx, agent.setupScript(), nil); err != nil {
 		return fmt.Errorf("installing Claude Code on %s: %w", name, err)
 	}
-	if err := box.run(ctx, claudeStateScript(append([]string{workDir}, dirs...), localClaudeTheme(), apiKey), nil); err != nil {
+	if err := box.Run(ctx, claudeStateScript(append([]string{workDir}, dirs...), localClaudeTheme(), apiKey), nil); err != nil {
 		fmt.Fprintf(os.Stderr, "warning: couldn't skip Claude's first-run setup on %s: %v\n", name, err)
 	}
 
@@ -543,13 +543,13 @@ func runRepo(cmd *cobra.Command, args []string) error {
 	if claudePR != 0 {
 		prompt = prGoalPrompt(goal, repos[0], claudePR, branch)
 	}
-	if err := box.run(ctx, "umask 077 && mkdir -p "+shellQuote(g.goalDir)+" && cat >"+shellQuote(g.goalDir+"/prompt.txt"), strings.NewReader(prompt)); err != nil {
+	if err := box.Run(ctx, "umask 077 && mkdir -p "+shellQuote(g.goalDir)+" && cat >"+shellQuote(g.goalDir+"/prompt.txt"), strings.NewReader(prompt)); err != nil {
 		return fmt.Errorf("writing the task on %s: %w", name, err)
 	}
-	if err := box.run(ctx, "cat >"+shellQuote(g.goalDir+"/run.sh")+" && ln -sfn "+shellQuote(g.goalDir)+" "+boxGoalsDir+"/latest", strings.NewReader(g.runnerScript())); err != nil {
+	if err := box.Run(ctx, "cat >"+shellQuote(g.goalDir+"/run.sh")+" && ln -sfn "+shellQuote(g.goalDir)+" "+boxGoalsDir+"/latest", strings.NewReader(g.runnerScript())); err != nil {
 		return fmt.Errorf("writing the runner on %s: %w", name, err)
 	}
-	if err := box.run(ctx, mux.start(sess, "sh "+shellQuote(g.goalDir+"/run.sh"), true), nil); err != nil {
+	if err := box.Run(ctx, mux.start(sess, "sh "+shellQuote(g.goalDir+"/run.sh"), true), nil); err != nil {
 		return fmt.Errorf("starting Claude on %s: %w", name, err)
 	}
 	started = true
@@ -678,14 +678,14 @@ func goalLogs(ctx context.Context, name string, follow bool) error {
 	if err != nil {
 		return err
 	}
-	defer box.close()
+	defer box.Close()
 	var out io.Writer = os.Stdout
 	var fm *logFormatter
 	if !claudeLogsRaw {
 		fm = &logFormatter{w: os.Stdout, color: useColor()}
 		out = fm
 	}
-	err = box.streamTo(ctx, logsScript(follow), out)
+	err = box.StreamTo(ctx, logsScript(follow), out)
 	if fm != nil {
 		if ferr := fm.Flush(); err == nil {
 			err = ferr

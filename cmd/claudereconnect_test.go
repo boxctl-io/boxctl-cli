@@ -9,6 +9,8 @@ import (
 	"strconv"
 	"testing"
 	"time"
+
+	boxrun "github.com/cdalar/onctl/pkg/run"
 )
 
 // fakeSSH puts an ssh on PATH that exits with each of codes in turn, one
@@ -31,12 +33,12 @@ func fakeSSH(t *testing.T, codes ...int) {
 	t.Setenv("PATH", dir+string(os.PathListSeparator)+os.Getenv("PATH"))
 }
 
-func testBox() *boxSSH { return &boxSSH{name: "claude-x", args: []string{"root@claude-x"}} }
+func testBox() *boxSSH { return boxrun.NewSSH("claude-x", "root@claude-x") }
 
 func TestAttachTellsALostConnectionFromAnEnd(t *testing.T) {
 	for code, want := range map[int]error{0: nil, 1: nil, 130: nil, 255: errConnectionLost} {
 		fakeSSH(t, code)
-		if err := testBox().attach(context.Background(), "tmux"); !errors.Is(err, want) {
+		if err := testBox().Attach(context.Background(), "tmux", nil, boxrun.Stdio{}); !errors.Is(err, want) {
 			t.Errorf("ssh exiting %d: got %v, want %v", code, err, want)
 		}
 	}
@@ -88,8 +90,8 @@ func TestReattach(t *testing.T) {
 }
 
 func TestAttachArgsDetectADeadConnectionSooner(t *testing.T) {
-	b := &boxSSH{name: "x", args: []string{"-o", "ServerAliveInterval=30", "root@x"}}
-	got := b.attachArgs("tmux")
+	b := boxrun.NewSSH("x", "-o", "ServerAliveInterval=30", "root@x")
+	got := b.AttachArgs("tmux", nil)
 	if i, j := slices.Index(got, "ServerAliveInterval=10"), slices.Index(got, "ServerAliveInterval=30"); i < 0 || i > j {
 		t.Fatalf("ssh takes an option's first value; the attach's must come first: %v", got)
 	}
