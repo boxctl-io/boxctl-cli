@@ -9,6 +9,8 @@ import (
 	"path/filepath"
 	"regexp"
 	"strings"
+
+	boxrun "github.com/cdalar/onctl/pkg/run"
 )
 
 // A workspace on a box: the project's main checkout, or a git worktree of
@@ -151,7 +153,7 @@ const (
 func claudeEnv(mode string) (env, apiKey string, err error) {
 	switch mode {
 	case claudeAuthAuto, claudeAuthToken:
-		token, err := loadClaudeToken()
+		token, err := boxrun.LoadClaudeToken()
 		if err != nil {
 			return "", "", err
 		}
