@@ -622,32 +622,8 @@ func useBoxMux(ctx context.Context, box *boxSSH, dir, name string) error {
 // with its idle TTL set when it's new or setTTL says to. created says
 // whether this call made the box.
 func connectClaudeBox(ctx context.Context, name, dir string, create, setTTL bool) (box *boxSSH, created bool, err error) {
-	c := newClient()
-	created, err = ensureClaudeBox(ctx, c, name, dir, create)
-	if err != nil {
-		return nil, created, err
-	}
-	key, err := boxrun.EnsureKey()
-	if err != nil {
-		return nil, created, err
-	}
-	// Two independent API calls: no reason to wait for one before the other.
-	var ttlErr, authErr error
-	inParallel(
-		func() {
-			if created || setTTL {
-				_, ttlErr = c.SetIdleTTL(ctx, name, claudeIdle)
-			}
-		},
-		func() { authErr = authorizeKey(ctx, c, name, key) },
-	)
-	if ttlErr != nil {
-		sayWarn("couldn't set %s's idle TTL: %v", name, ttlErr)
-	}
-	if authErr != nil {
-		return nil, created, authErr
-	}
-	box, err = newBoxSSH(name, key)
+	b := &claudeBoxes{c: newClient(), dir: dir}
+	box, created, err = b.Open(ctx, name, claudeSpec(setTTL), create)
 	if err != nil {
 		return nil, created, err
 	}
