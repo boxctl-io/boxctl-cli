@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"slices"
@@ -15,41 +16,52 @@ import (
 
 	"github.com/boxctl-io/boxctl-cli/internal/backlog"
 	client "github.com/cdalar/onctl/pkg/boxesapi"
+	"github.com/cdalar/onctl/pkg/forge"
 	tea "github.com/charmbracelet/bubbletea"
 )
 
-const prAnswer = `{"data":{"repository":{"pullRequest":{"state":"OPEN","mergeable":"MERGEABLE","headRefOid":"abc123","baseRefName":"main",
-"baseRef":{"compare":{"behindBy":0}},
-"commits":{"nodes":[{"commit":{"statusCheckRollup":{"state":"%s","contexts":{"nodes":[
-{"name":"Lint","conclusion":"FAILURE","checkSuite":{"workflowRun":{"databaseId":11}}},
-{"name":"Test","conclusion":"FAILURE","checkSuite":{"workflowRun":{"databaseId":11}}},
-{"name":"Build","conclusion":"SUCCESS","checkSuite":{"workflowRun":{"databaseId":12}}},
-{"context":"ci/ext","state":"ERROR"}
-]}}}}]}}}}}`
+// fakeForge is the backlog's forge: every pull request is pr, and what
+// was asked of it is recorded.
+type fakeForge struct {
+	mu    sync.Mutex
+	pr    *forge.PR
+	calls []string
+}
 
-func TestParsePR(t *testing.T) {
-	pr, err := parsePR([]byte(strings.Replace(prAnswer, "%s", "FAILURE", 1)))
-	if err != nil {
-		t.Fatal(err)
+func (f *fakeForge) record(call string) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.calls = append(f.calls, call)
+}
+
+func (f *fakeForge) seen() []string {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return slices.Clone(f.calls)
+}
+
+func (f *fakeForge) PR(_ context.Context, repo string, n int, head string) (*forge.PR, error) {
+	f.record(fmt.Sprintf("pr %s#%d %s", repo, n, head))
+	if f.pr == nil {
+		return nil, errors.New("no such pull request")
 	}
-	if pr.State != "OPEN" || pr.Head != "abc123" || pr.Base != "main" || pr.Checks != "failure" {
-		t.Errorf("pr = %+v", pr)
-	}
-	if strings.Join(pr.Failed, ",") != "Lint,Test,ci/ext" || len(pr.FailedRunIDs) != 1 || pr.FailedRunIDs[0] != 11 {
-		t.Errorf("failed = %v %v", pr.Failed, pr.FailedRunIDs)
-	}
-	for state, want := range map[string]string{"SUCCESS": "success", "PENDING": "pending", "EXPECTED": "pending", "ERROR": "failure"} {
-		if pr, _ := parsePR([]byte(strings.Replace(prAnswer, "%s", state, 1))); pr.Checks != want {
-			t.Errorf("%s: %s", state, pr.Checks)
-		}
-	}
-	none, _ := parsePR([]byte(`{"data":{"repository":{"pullRequest":{"state":"MERGED","commits":{"nodes":[{"commit":{"statusCheckRollup":null}}]}}}}}`))
-	if none.Checks != "none" || none.State != "MERGED" {
-		t.Errorf("no rollup: %+v", none)
-	}
-	if _, err := parsePR([]byte(`{"data":{"repository":null},"errors":[{"message":"Could not resolve"}]}`)); err == nil || !strings.Contains(err.Error(), "Could not resolve") {
-		t.Errorf("error answer: %v", err)
-	}
+	pr := *f.pr
+	return &pr, nil
+}
+
+func (f *fakeForge) RerunFailed(_ context.Context, repo string, id int64) error {
+	f.record(fmt.Sprintf("rerun %s %d", repo, id))
+	return nil
+}
+
+func (f *fakeForge) UpdateBranch(_ context.Context, repo string, n int, head string) error {
+	f.record(fmt.Sprintf("update %s#%d %s", repo, n, head))
+	return nil
+}
+
+func (f *fakeForge) Merge(_ context.Context, repo string, n int, method, head string) error {
+	f.record(fmt.Sprintf("merge %s#%d %s %s", repo, n, method, head))
+	return nil
 }
 
 func TestBacklogLaunchArgs(t *testing.T) {
@@ -84,32 +96,27 @@ func backlogServer(t *testing.T) (*client.Client, func([]client.VM), *[]string) 
 	return client.New(srv.URL, "tok"), func(v []client.VM) { mu.Lock(); vms = v; mu.Unlock() }, &calls
 }
 
-func stubBacklog(t *testing.T, launch func(args []string) (string, error), gh func(args []string) ([]byte, error)) {
+func stubBacklog(t *testing.T, launch func(args []string) (string, error)) *fakeForge {
 	t.Helper()
 	t.Setenv("HOME", t.TempDir())
-	oldL, oldG := launchCommand, ghRun
+	f := &fakeForge{}
+	oldL, oldF := launchCommand, backlogForge
 	launchCommand = func(_ string, args []string, _ string) (string, error) { return launch(args) }
-	ghRun = func(_ context.Context, args ...string) ([]byte, error) { return gh(args) }
-	t.Cleanup(func() { launchCommand, ghRun = oldL, oldG })
+	backlogForge = func(context.Context) (forge.Code, error) { return f, nil }
+	t.Cleanup(func() { launchCommand, backlogForge = oldL, oldF })
+	return f
 }
 
 func TestBacklogPass(t *testing.T) {
 	var mu sync.Mutex
-	var launched, ghCalls []string
-	stubBacklog(t, func(args []string) (string, error) {
+	var launched []string
+	f := stubBacklog(t, func(args []string) (string, error) {
 		mu.Lock()
 		launched = append(launched, strings.Join(args, " "))
 		mu.Unlock()
 		return "", nil
-	}, func(args []string) ([]byte, error) {
-		mu.Lock()
-		ghCalls = append(ghCalls, strings.Join(args, " "))
-		mu.Unlock()
-		if args[0] == "api" && args[1] == "graphql" {
-			return []byte(strings.Replace(prAnswer, "%s", "FAILURE", 1)), nil
-		}
-		return nil, nil
 	})
+	f.pr = &forge.PR{State: "OPEN", Mergeable: "MERGEABLE", Head: "abc123", Base: "main", Checks: "failure", Failed: []string{"Lint", "Test"}, FailedRunIDs: []int64{11}}
 	c, setVMs, calls := backlogServer(t)
 	if _, err := addBacklogItem("o/r", "fix the bug", "", "", 0); err != nil {
 		t.Fatal(err)
@@ -149,8 +156,8 @@ func TestBacklogPass(t *testing.T) {
 	}
 	q, _ = loadBacklog()
 	it := q.Item(1)
-	if it.PR != 5 || it.Branch != "boxctl/fix-1" || !slices.Contains(ghCalls, "run rerun 11 --failed -R o/r") {
-		t.Fatalf("after CI failed: PR %d, branch %q, gh %v", it.PR, it.Branch, ghCalls)
+	if calls := f.seen(); it.PR != 5 || it.Branch != "boxctl/fix-1" || !slices.Contains(calls, "pr o/r#5 boxctl/fix-1") || !slices.Contains(calls, "rerun o/r 11") {
+		t.Fatalf("after CI failed: PR %d, branch %q, forge %v", it.PR, it.Branch, calls)
 	}
 	// Pass 4: it fails again -> a ci_fix run on #5, and the code run's box goes.
 	if _, err := r.pass(ctx); err != nil {
@@ -171,7 +178,7 @@ func TestBacklogPass(t *testing.T) {
 
 func TestBacklogLaunchRefusedAndFailed(t *testing.T) {
 	answer := "Error: You have 2 active boxes (a, b). Delete one with `boxctl rm <box>` or keep working in an existing one.\n"
-	stubBacklog(t, func(args []string) (string, error) { return answer, errors.New("exit status 1") }, func([]string) ([]byte, error) { return nil, nil })
+	stubBacklog(t, func(args []string) (string, error) { return answer, errors.New("exit status 1") })
 	c, _, _ := backlogServer(t)
 	_, _ = addBacklogItem("o/r", "g", "", "", 0)
 	r, _ := newBacklogRunner(c)
@@ -198,7 +205,7 @@ func TestBacklogLaunchRefusedAndFailed(t *testing.T) {
 }
 
 func TestBacklogCommands(t *testing.T) {
-	stubBacklog(t, nil, func(args []string) ([]byte, error) { return nil, nil })
+	f := stubBacklog(t, nil)
 	it, _ := addBacklogItem("o/r", "g", "", "", 0)
 	if err := retryBacklogItem(it.ID); err == nil {
 		t.Error("retry of a queued item")
@@ -220,15 +227,14 @@ func TestBacklogCommands(t *testing.T) {
 	if err := mergeBacklogItem(context.Background(), &backlog.Item{ID: 1, PR: 3, Note: "waiting for CI"}, "squash"); err == nil || !strings.Contains(err.Error(), "waiting for CI") {
 		t.Errorf("merge not ready: %v", err)
 	}
-	var merged []string
-	ghRun = func(_ context.Context, args ...string) ([]byte, error) { merged = args; return nil, nil }
-	if err := mergeBacklogItem(context.Background(), &backlog.Item{ID: 1, Repo: "o/r", PR: 3, ReadySHA: "abc"}, "squash"); err != nil || strings.Join(merged, " ") != "pr merge 3 --repo o/r --squash --match-head-commit abc" {
-		t.Errorf("merge: %v %v", err, merged)
+	// It merges at the head CI passed on, not whatever the head is now.
+	if err := mergeBacklogItem(context.Background(), &backlog.Item{ID: 1, Repo: "o/r", PR: 3, ReadySHA: "abc"}, "squash"); err != nil || !slices.Equal(f.seen(), []string{"merge o/r#3 squash abc"}) {
+		t.Errorf("merge: %v %v", err, f.seen())
 	}
 }
 
 func TestTUIBacklog(t *testing.T) {
-	stubBacklog(t, nil, func([]string) ([]byte, error) { return nil, nil })
+	stubBacklog(t, nil)
 	tuiFlashFor = time.Millisecond
 	c, _ := fakeBoxServer(t, tuiFixture())
 	m := boardTUI(c)
@@ -333,7 +339,7 @@ func TestTUIBacklog(t *testing.T) {
 // c asks what to change on the item's pull request and records it for a
 // follow-up run; without a pull request it only says so.
 func TestTUIBacklogRequestChanges(t *testing.T) {
-	stubBacklog(t, nil, func([]string) ([]byte, error) { return nil, nil })
+	stubBacklog(t, nil)
 	tuiFlashFor = time.Millisecond
 	c, _ := fakeBoxServer(t, tuiFixture())
 	m := boardTUI(c)
@@ -400,7 +406,7 @@ func TestTUIBacklogPassAgain(t *testing.T) {
 // A goal longer than the terminal is wide wraps on the describe page,
 // so all of it can be read, and scrolling reaches its last line.
 func TestTUIBacklogDescribeWraps(t *testing.T) {
-	stubBacklog(t, nil, func([]string) ([]byte, error) { return nil, nil })
+	stubBacklog(t, nil)
 	c, _ := fakeBoxServer(t, tuiFixture())
 	m := boardTUI(c)
 	m.width, m.height = 60, 20
@@ -453,7 +459,7 @@ func TestWrapLines(t *testing.T) {
 // current item's first, then the other queued ones, then :repos' -- that
 // typing narrows, up/down selects and tab completes.
 func TestTUIBacklogRepoChoices(t *testing.T) {
-	stubBacklog(t, nil, func([]string) ([]byte, error) { return nil, nil })
+	stubBacklog(t, nil)
 	c, _ := fakeBoxServer(t, tuiFixture())
 	m := boardTUI(c)
 	m.repos = []ghRepo{{FullName: "acme/boxctl-cli"}, {FullName: "acme/web"}, {FullName: "o/r"}}
@@ -548,7 +554,7 @@ func TestParseBacklogLimit(t *testing.T) {
 
 // TestTUIBacklogLimit: L in :backlog asks for the slot limit and saves it.
 func TestTUIBacklogLimit(t *testing.T) {
-	stubBacklog(t, nil, func([]string) ([]byte, error) { return nil, nil })
+	stubBacklog(t, nil)
 	tuiFlashFor = time.Millisecond
 	c, _ := fakeBoxServer(t, tuiFixture())
 	m := boardTUI(c)

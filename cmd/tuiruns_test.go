@@ -80,7 +80,7 @@ func feedBacklog(m tuiModel, cmd tea.Cmd) tuiModel {
 }
 
 func TestTUIRuns(t *testing.T) {
-	stubBacklog(t, nil, func([]string) ([]byte, error) { return nil, nil })
+	stubBacklog(t, nil)
 	tuiFlashFor = time.Millisecond
 	vms := runsFixture(t)
 	c, calls := fakeBoxServer(t, vms)
@@ -160,7 +160,7 @@ func TestTUIRuns(t *testing.T) {
 }
 
 func TestTUIRunsKillDeleteFails(t *testing.T) {
-	stubBacklog(t, nil, func([]string) ([]byte, error) { return nil, nil })
+	stubBacklog(t, nil)
 	tuiFlashFor = time.Millisecond
 	vms := runsFixture(t)
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -208,7 +208,7 @@ func TestBacklogRunsStates(t *testing.T) {
 // A run whose box has reported how it ended can't be killed: the next pass
 // records it, with the pull request it opened.
 func TestTUIRunsNoKillAfterTheEnd(t *testing.T) {
-	stubBacklog(t, nil, func([]string) ([]byte, error) { return nil, nil })
+	stubBacklog(t, nil)
 	tuiFlashFor = time.Millisecond
 	vms := runsFixture(t)
 	vms[1].RunStatus = json.RawMessage(`{"status":"done","pr_url":"https://github.com/o/r/pull/7"}`)
@@ -224,7 +224,7 @@ func TestTUIRunsNoKillAfterTheEnd(t *testing.T) {
 
 // ITEM sorts by number, not text: #9 before #10.
 func TestTUIRunsSortByItem(t *testing.T) {
-	stubBacklog(t, nil, func([]string) ([]byte, error) { return nil, nil })
+	stubBacklog(t, nil)
 	now := time.Now()
 	_ = backlog.Update(mustBacklogPath(), func(q *backlog.Backlog) error {
 		q.Items = []*backlog.Item{
@@ -245,7 +245,7 @@ func TestTUIRunsSortByItem(t *testing.T) {
 // paused once its run ended), p pauses a running one; both refuse the
 // wrong state, and a run whose box is gone says so.
 func TestTUIRunsPauseResume(t *testing.T) {
-	stubBacklog(t, nil, func([]string) ([]byte, error) { return nil, nil })
+	stubBacklog(t, nil)
 	tuiFlashFor = time.Millisecond
 	vms := runsFixture(t)
 	vms[0].State = "paused" // q3-code-1, the failed run's box
@@ -290,7 +290,7 @@ func TestTUIRunsPauseResume(t *testing.T) {
 // c in :runs asks for changes on the run's item -- even when the run's
 // box is gone -- and says so when the item has no pull request yet.
 func TestTUIRunsRequestChanges(t *testing.T) {
-	stubBacklog(t, nil, func([]string) ([]byte, error) { return nil, nil })
+	stubBacklog(t, nil)
 	tuiFlashFor = time.Millisecond
 	vms := runsFixture(t)
 	c, _ := fakeBoxServer(t, vms)
