@@ -226,3 +226,5 @@ func TestHumanBytes(t *testing.T) {
 		t.Errorf("got %q", got)
 	}
 }
+
+func testBox() *boxSSH { return boxrun.NewSSH("claude-x", "root@claude-x") }

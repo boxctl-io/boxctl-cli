@@ -7,8 +7,6 @@ import (
 	"os"
 	"os/exec"
 	"strings"
-
-	boxrun "github.com/cdalar/onctl/pkg/run"
 )
 
 // GitHub credentials for Claude on a box -- docs/plans/claude-on-the-box.md
@@ -55,14 +53,4 @@ func readGitHubToken(ctx context.Context) (string, error) {
 		return "", fmt.Errorf("no GitHub token for the box: %v; set BOXCTL_GITHUB_TOKEN, or --github off to give the box none", err)
 	}
 	return token, nil
-}
-
-// loginGitHubToken logs token in to gh on the box and makes gh git's
-// credential helper there.
-func loginGitHubToken(ctx context.Context, box *boxSSH, token string) error {
-	if err := boxrun.StoreGitHubToken(ctx, box, token); err != nil {
-		return err
-	}
-	fmt.Fprintf(os.Stderr, "Stored the GitHub token on %s.\n", box.Name)
-	return nil
 }
