@@ -201,3 +201,29 @@ func PrintError(err error) {
 		fmt.Fprintf(os.Stderr, "  %s→%s %s\n", ansiCyan, ansiReset, l)
 	}
 }
+
+// progressLines is pkg/run's progress as boxctl says it: each line above
+// a running spinner, a warning marked as one. Lines are put together
+// from git's output, which comes in pieces.
+type progressLines struct {
+	mu      sync.Mutex
+	pending string
+}
+
+func (p *progressLines) Write(b []byte) (int, error) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	p.pending += string(b)
+	for {
+		line, rest, ok := strings.Cut(p.pending, "\n")
+		if !ok {
+			return len(b), nil
+		}
+		p.pending = rest
+		if w, ok := strings.CutPrefix(line, "warning: "); ok {
+			sayWarn("%s", w)
+		} else if line != "" {
+			sayNote("%s", line)
+		}
+	}
+}

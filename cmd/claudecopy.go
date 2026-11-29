@@ -1,7 +1,6 @@
 package cmd
 
 import (
-	"context"
 	"fmt"
 	"os"
 	"strings"
@@ -12,18 +11,6 @@ import (
 
 	boxrun "github.com/cdalar/onctl/pkg/run"
 )
-
-// cloneProject clones url's default branch to dir on the box -- the same
-// absolute path as here -- and starts branch from it, for Claude to work
-// on. Nothing local goes: not uncommitted changes, not unpushed commits.
-// A private GitHub repository needs the token stored on the box first.
-func cloneProject(ctx context.Context, box *boxSSH, dir, url, branch string) error {
-	if err := box.Run(ctx, boxrun.CloneScript(url, dir, branch), nil); err != nil {
-		return fmt.Errorf("cloning %s on %s: %w", url, box.Name, err)
-	}
-	sayDone("Cloned %s %s", bold(strings.TrimSuffix(strings.TrimPrefix(url, "https://github.com/"), ".git")), dim("on branch "+branch))
-	return nil
-}
 
 // uploadProgress draws a progress bar on stderr for an upload of total
 // bytes, counted by its Write -- only on a terminal, where \r redraws
