@@ -43,11 +43,15 @@ func TestCheckRepoFlags(t *testing.T) {
 }
 
 func TestGoalPrompt(t *testing.T) {
-	p := goalPrompt("fix the bug", []string{"o/n"}, []string{"/root/n"}, "boxctl/fix-the-bug-ab12cd")
-	for _, want := range []string{"fix the bug\n", "o/n", "git push -u origin boxctl/fix-the-bug-ab12cd", "gh pr create", "word for word"} {
+	p := goalPrompt("fix the bug", []string{"o/n"}, []string{"/root/n"}, "boxctl/fix-the-bug-ab12cd", "/root/.boxctl-goals/x")
+	for _, want := range []string{"fix the bug\n", "o/n", "git push -u origin boxctl/fix-the-bug-ab12cd", "/root/.boxctl-goals/x/pr.md", "word for word", "Don't open the pull request yourself"} {
 		if !strings.Contains(p, want) {
 			t.Errorf("prompt lacks %q:\n%s", want, p)
 		}
+	}
+	// The runner opens it: the agent needs no forge CLI.
+	if strings.Contains(p, "gh pr create") {
+		t.Errorf("the agent is told to open the pull request:\n%s", p)
 	}
 }
 
@@ -142,8 +146,117 @@ func TestGoalRunnerFailed(t *testing.T) {
 		t.Errorf("claude failed: %s", status)
 	}
 	status, _, _ = goalOutcome(t, `echo done`, `exit 0`)
-	if !strings.Contains(status, `"status":"failed"`) || !strings.Contains(status, `"pr_url":""`) || !strings.Contains(status, "without opening a pull request") {
+	if !strings.Contains(status, `"status":"failed"`) || !strings.Contains(status, `"pr_url":""`) || !strings.Contains(status, "without a pull request") {
 		t.Errorf("no PR: %s", status)
+	}
+}
+
+// runnerIn runs g's runner with a claude and a gh that behave as given,
+// returning status.json and what gh was asked to open (its arguments,
+// then the body it was given).
+func runnerIn(t *testing.T, root string, g goalRun, claude, gh string) (status, created string) {
+	t.Helper()
+	home := filepath.Join(root, "home")
+	if err := os.MkdirAll(filepath.Join(home, ".local", "bin"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(g.goalDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	write(t, filepath.Join(g.goalDir, "prompt.txt"), "the goal")
+	write(t, filepath.Join(home, ".local", "bin", "claude"), "#!/bin/sh\n"+claude)
+	rec := filepath.Join(root, "created")
+	write(t, g.gh, "#!/bin/sh\n"+`if [ "$2" = create ]; then echo "$*" >>`+rec+`; for a; do [ -n "$body" ] && { cat "$a" >>`+rec+`; body=; }; [ "$a" = --body-file ] && body=1; done; fi
+`+gh)
+	for _, f := range []string{filepath.Join(home, ".local", "bin", "claude"), g.gh} {
+		if err := os.Chmod(f, 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	c := exec.Command("sh", "-c", g.runnerScript())
+	c.Env = []string{"HOME=" + home, "PATH=/usr/bin:/bin", "GIT_CONFIG_GLOBAL=" + os.DevNull}
+	if out, err := c.CombinedOutput(); err != nil {
+		t.Logf("runner: %v %s", err, out)
+	}
+	s, _ := os.ReadFile(filepath.Join(g.goalDir, "status.json"))
+	cr, _ := os.ReadFile(rec)
+	return string(s), string(cr)
+}
+
+// pushedClone is a clone at root/name of a new origin, on branch, which
+// is on origin too if pushed.
+func pushedClone(t *testing.T, root, name, branch string, pushed bool) string {
+	t.Helper()
+	t.Setenv("GIT_CONFIG_GLOBAL", os.DevNull)
+	origin, dir := filepath.Join(root, name+".git"), filepath.Join(root, "ws", name)
+	run(t, root, "git", "init", "-q", "--bare", origin)
+	run(t, root, "git", "clone", "-q", origin, dir)
+	run(t, dir, "git", "checkout", "-q", "-b", branch)
+	write(t, filepath.Join(dir, "a.txt"), "a")
+	run(t, dir, "git", "add", ".")
+	run(t, dir, "git", "-c", "user.name=t", "-c", "user.email=t@t", "commit", "-q", "-m", "the change")
+	if pushed {
+		run(t, dir, "git", "push", "-q", "-u", "origin", branch)
+	}
+	return dir
+}
+
+// The runner opens the pull request Claude wrote down, once Claude has
+// pushed its branch: title from the first line, body from the rest. A
+// branch that wasn't pushed, a run that failed, or a pull request that's
+// there already (a follow-up's) opens nothing.
+func TestGoalRunnerOpensThePR(t *testing.T) {
+	const branch = "boxctl/x-ab12cd"
+	const listNone = `[ "$2" = list ] && exit 0; echo https://github.com/o/n/pull/9`
+	writePR := `printf 'Fix the bug\n\n## Task\nthe goal\n\n## Summary\nfixed\n' >"$GOAL/pr.md"`
+
+	root := t.TempDir()
+	g := goalRun{dir: pushedClone(t, root, "n", branch, true), branch: branch, goalDir: filepath.Join(root, "goal"), envFile: filepath.Join(root, "none"), gh: filepath.Join(root, "gh")}
+	status, created := runnerIn(t, root, g, "GOAL="+g.goalDir+"; "+writePR, listNone)
+	if !strings.Contains(status, `"status":"done"`) || !strings.Contains(status, `"pr_url":"https://github.com/o/n/pull/9"`) {
+		t.Errorf("status = %s", status)
+	}
+	if want := "pr create --head " + branch + " --title Fix the bug --body-file " + g.goalDir + "/pr.md.body\n## Task\nthe goal\n\n## Summary\nfixed\n"; created != want {
+		t.Errorf("opened:\n%q\nwant:\n%q", created, want)
+	}
+
+	// No file: the pull request comes from the commits.
+	root = t.TempDir()
+	g = goalRun{dir: pushedClone(t, root, "n", branch, true), branch: branch, goalDir: filepath.Join(root, "goal"), envFile: filepath.Join(root, "none"), gh: filepath.Join(root, "gh")}
+	if _, created := runnerIn(t, root, g, "true", listNone); created != "pr create --head "+branch+" --fill\n" {
+		t.Errorf("without a file: %q", created)
+	}
+
+	for name, tc := range map[string]struct {
+		pushed     bool
+		claude, gh string
+	}{
+		"not pushed":   {false, writePR, listNone},
+		"claude fails": {true, writePR + "; exit 3", listNone},
+		"one's there":  {true, writePR, `echo https://github.com/o/n/pull/4`},
+	} {
+		root := t.TempDir()
+		g := goalRun{dir: pushedClone(t, root, "n", branch, tc.pushed), branch: branch, goalDir: filepath.Join(root, "goal"), envFile: filepath.Join(root, "none"), gh: filepath.Join(root, "gh")}
+		if _, created := runnerIn(t, root, g, "GOAL="+g.goalDir+"; "+tc.claude, tc.gh); created != "" {
+			t.Errorf("%s: opened %q", name, created)
+		}
+	}
+}
+
+// With several repositories each one's pull request is opened from its
+// own file, and one Claude didn't push gets none.
+func TestGoalRunnerOpensEachRepositorysPR(t *testing.T) {
+	const branch = "boxctl/x-ab12cd"
+	root := t.TempDir()
+	a, b := pushedClone(t, root, "a", branch, true), pushedClone(t, root, "b", branch, false)
+	g := goalRun{dir: filepath.Join(root, "ws"), repoDirs: []string{a, b}, branch: branch, goalDir: filepath.Join(root, "goal"), envFile: filepath.Join(root, "none"), gh: filepath.Join(root, "gh")}
+	claude := `printf 'In a\n\nbody a\n' >` + g.goalDir + `/pr-a.md; printf 'In b\n\nbody b\n' >` + g.goalDir + `/pr-b.md`
+	status, created := runnerIn(t, root, g, claude, `[ "$2" = list ] && exit 0; echo https://github.com/o/$(basename "$PWD")/pull/1`)
+	if !strings.Contains(status, `"pr_urls":["https://github.com/o/a/pull/1"]`) {
+		t.Errorf("status = %s", status)
+	}
+	if !strings.Contains(created, "--title In a") || !strings.Contains(created, "body a") || strings.Contains(created, "In b") {
+		t.Errorf("opened: %q", created)
 	}
 }
 
@@ -181,8 +294,8 @@ func TestRepoDirs(t *testing.T) {
 }
 
 func TestGoalPromptSeveralRepos(t *testing.T) {
-	p := goalPrompt("bump it", []string{"o/a", "p/b"}, []string{"/root/workspace/a", "/root/workspace/b"}, "boxctl/bump-ab12cd")
-	for _, want := range []string{"bump it\n", "- o/a, in /root/workspace/a", "- p/b, in /root/workspace/b", "boxctl/bump-ab12cd", "for each repository you changed", "word for word"} {
+	p := goalPrompt("bump it", []string{"o/a", "p/b"}, []string{"/root/workspace/a", "/root/workspace/b"}, "boxctl/bump-ab12cd", "/g")
+	for _, want := range []string{"bump it\n", "- o/a, in /root/workspace/a; its pull request goes in /g/pr-a.md", "- p/b, in /root/workspace/b; its pull request goes in /g/pr-b.md", "boxctl/bump-ab12cd", "for each repository you changed", "word for word"} {
 		if !strings.Contains(p, want) {
 			t.Errorf("prompt lacks %q:\n%s", want, p)
 		}
