@@ -156,10 +156,10 @@ func TestWorktreeScript(t *testing.T) {
 		t.Fatal("billing worktree")
 	}
 
-	ws := parseWorktrees(gitOut(t, proj, "worktree", "list", "--porcelain"), proj)
+	ws := boxrun.ParseWorktrees(gitOut(t, proj, "worktree", "list", "--porcelain"), proj)
 	var names []string
 	for _, w := range ws {
-		names = append(names, w.name+"="+w.wipName())
+		names = append(names, w.Name+"="+w.WipName())
 	}
 	if want := []string{"=wip", "auth=wip-auth", "billing=wip-billing"}; !reflect.DeepEqual(names, want) {
 		t.Fatalf("worktrees %v, want %v", names, want)
