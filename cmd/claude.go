@@ -187,96 +187,99 @@ func runClaude(cmd *cobra.Command, args []string) error {
 		return err
 	}
 	// Everything that can fail here fails before any box is created or
-	// touched: a handoff's transcript, the Claude credentials.
-	transcript := ""
-	if claudeHandoff != "" {
-		home, err := os.UserHomeDir()
-		if err != nil {
-			return err
-		}
-		if transcript, err = boxrun.FindTranscript(filepath.Join(home, ".claude", "projects"), claudeHandoff); err != nil {
-			return err
-		}
-	}
+	// touched: the Claude credentials (and, in Open, a handoff's
+	// transcript and the project's copy).
 	env, apiKey, err := claudeEnv(claudeAuth)
+	if err != nil {
+		return err
+	}
+	dir, err := projectDir()
 	if err != nil {
 		return err
 	}
 
 	ctx, stop := signal.NotifyContext(ctx, os.Interrupt, syscall.SIGTERM)
 	defer stop()
-	// Independent of each other and of the project being on the box, so
-	// they run while it's cloned or copied, sharing its time instead of
-	// adding to it (the ssh connection is shared, see boxSSH).
-	var (
-		configErr, harnessErr, setupErr, stateErr error
-		running                                   bool
-	)
-	t, sess, err := openSession(ctx, cmd.Flags().Changed("idle-ttl"), func(box *boxSSH, sess workspace) {
-		inParallel(
-			func() {
-				configErr = boxrun.CopyClaudeConfig(ctx, box, os.Stderr, uploads)
-				// The harness goes on top of your configuration, both into
-				// ~/.claude, so it must land after it -- never alongside.
-				harnessErr = applyHarness(ctx, box)
-			},
-			func() {
-				if setupErr = box.Run(ctx, agent.setupScript(), nil); setupErr == nil {
-					sayDone("Installed %s", agent.title)
-				}
-			},
-			func() {
-				stateErr = box.Run(ctx, boxrun.StateScript([]string{sess.Dir}, boxrun.LocalClaudeTheme(), apiKey), nil)
-			},
-			func() { running = sessionRunning(ctx, box, sess) },
-		)
-	})
+	o, err := sessionOptions(ctx, dir, cmd.Flags().Changed("idle-ttl"))
 	if err != nil {
 		return err
 	}
-	defer t.end()
-	name, box := t.name, t.box
-
-	if configErr != nil {
-		sayWarn("couldn't copy your Claude configuration: %v", configErr)
-	}
-	// Rules that didn't arrive are not a warning: don't run Claude without them.
-	if harnessErr != nil {
-		return harnessErr
-	}
-	if setupErr != nil {
-		return fmt.Errorf("installing Claude Code on %s: %w", name, setupErr)
-	}
-	if stateErr != nil {
-		sayWarn("couldn't skip Claude's first-run setup on %s: %v", name, stateErr)
-	}
-
-	if claudeHandoff != "" {
-		if running {
-			return fmt.Errorf("a Claude session is already running there -- attach with %s and quit it, then hand off again", workspaceAttachHint(sess, name))
-		}
-		if err := boxrun.CopyTranscript(ctx, box, sess.Dir, transcript, claudeHandoff, os.Stderr); err != nil {
-			return err
-		}
-		args = append([]string{"--resume", claudeHandoff}, args...)
-	}
-	if !running {
-		// A new session gets the run's model; one already running keeps
-		// its own, and so does the box's label (startSession says so). A
-		// box this run created got the labels at create.
+	o.Env, o.APIKey, o.Args = env, apiKey, args
+	var s *boxrun.Session
+	// A new session gets the run's model; one already running keeps its
+	// own, and so does the box's label. A box this run created got the
+	// labels at create.
+	o.NewSession = func(ctx context.Context) ([]string, error) {
 		announceModel(model)
-		args = append(model.args(), args...)
-		if !t.created {
-			relabelModel(ctx, name)
+		if !s.Created {
+			relabelModel(ctx, s.Name)
 		}
-		if env == "" && claudeAuth == claudeAuthAuto {
-			sayNote("Log Claude in on the box with /login -- or run boxctl claude login once, and every box's Claude is logged in")
-		}
-		if err := boxrun.StageEnv(ctx, box, sess, env); err != nil {
-			return fmt.Errorf("passing Claude its credentials: %w", err)
-		}
+		return model.args(), nil
 	}
-	return startSession(ctx, t, sess, running, args)
+	// The harness goes on top of your configuration, both into ~/.claude,
+	// so it lands after it; rules that didn't arrive end the run.
+	o.Configure = func(ctx context.Context, box *boxSSH) error { return applyHarness(ctx, box) }
+	if env == "" && claudeAuth == claudeAuthAuto {
+		o.LoginHint = "Log Claude in on the box with /login -- or run boxctl claude login once, and every box's Claude is logged in"
+	}
+	if s, err = boxrun.Open(ctx, &claudeBoxes{c: newClient(), dir: dir}, o); err != nil {
+		return err
+	}
+	defer s.End()
+	// Each step reports itself above the spinner as it finishes.
+	sp := startSpinner("Setting up " + bold(s.Name))
+	if err := s.Prepare(ctx); err != nil {
+		sp.end("")
+		return err
+	}
+	sp.finish(bold(s.Name) + " is ready")
+	return s.Start(ctx)
+}
+
+// sessionOptions is the run as onctl's pkg/run takes it, for the project
+// in dir: its box -- unless ephemeralRun says otherwise, a new one of the
+// run's own, named here, which End deletes -- the agent, the
+// multiplexer, GitHub and how boxctl says what it's doing. The box's
+// labels are set for claudeBoxes to create it with.
+func sessionOptions(ctx context.Context, dir string, setTTL bool) (boxrun.Options, error) {
+	ephemeral := ephemeralRun()
+	if ephemeral {
+		n, err := ephemeralBoxName(ctx, dir)
+		if err != nil {
+			return boxrun.Options{}, err
+		}
+		claudeBox, claudeBranch = n.box(), n.branch()
+		newBoxLabels = sessionLabels("session", dir, claudeBranch)
+	} else if newBoxLabels == nil {
+		newBoxLabels = sessionLabels("box", dir, "")
+	}
+	// A clone's branch: a generated name's, or boxctl/<box name less the
+	// agent's>.
+	branch := claudeBranch
+	if branch == "" {
+		name := claudeBox
+		if name == "" {
+			name = claudeBoxName(dir)
+		}
+		branch = "boxctl/" + strings.TrimPrefix(name, agent.name+"-")
+	}
+	gh := boxrun.GitHubOff
+	if claudeGitHub == githubStore {
+		gh = boxrun.GitHubStore
+	}
+	return boxrun.Options{
+		Dir: dir, DirSet: claudeProject != "", Box: claudeBox,
+		Create: true, Spec: claudeSpec(setTTL),
+		Workspace: claudeWorkspace, Branch: branch,
+		Agent: agent.runAgent(), Mux: mux, MuxSet: muxExplicit,
+		GitHub: gh, GitHubSet: true,
+		GitHubToken: func(string, string) (string, error) { return readGitHubToken(ctx) },
+		Handoff:     claudeHandoff, Prompt: claudePrompt,
+		Force: claudeForce, Uploads: uploads,
+		Detach: claudeDetach, Ephemeral: ephemeral,
+		Command: "boxctl " + agent.name, Destroy: "boxctl rm",
+		Progress: &progressLines{}, Terminal: terminal,
+	}, nil
 }
 
 // checkSessionFlags checks the flags every agent's command shares, before
@@ -288,128 +291,6 @@ func checkSessionFlags() error {
 		return fmt.Errorf("--github must be %s or %s", githubStore, githubOff)
 	}
 	return resolveWorkspace()
-}
-
-// openSession is the start of an agent's run, whichever agent: the
-// project's box with the project on it -- copied the first time -- the
-// workspace's worktree, your git identity and, for --github store, a token.
-//
-// Unless ephemeralRun says otherwise, the box is a new one of the run's
-// own, which t.end() deletes -- as openSession does itself if it fails.
-//
-// alongside, unless nil, is the agent's own setup on the box, which
-// doesn't need the project there: it runs while the project is put there.
-func openSession(ctx context.Context, setTTL bool, alongside func(*boxSSH, workspace)) (*claudeTarget, workspace, error) {
-	ephemeral := ephemeralRun()
-	if ephemeral {
-		dir, err := projectDir()
-		if err != nil {
-			return nil, workspace{}, err
-		}
-		// A new box always gets the project: check its copy now, not
-		// after the box is made.
-		if err := boxrun.CheckCopy(dir, claudeForce); err != nil {
-			return nil, workspace{}, err
-		}
-		n, err := ephemeralBoxName(ctx, dir)
-		if err != nil {
-			return nil, workspace{}, err
-		}
-		claudeBox, claudeBranch = n.box(), n.branch()
-		newBoxLabels = sessionLabels("session", dir, claudeBranch)
-	}
-	t, err := openClaudeBox(ctx, true, setTTL)
-	if err != nil {
-		if ephemeral {
-			discardBox(claudeBox)
-		}
-		return nil, workspace{}, err
-	}
-	t.ephemeral = ephemeral
-	if t.needsCopy && !ephemeral {
-		if err := boxrun.CheckCopy(t.dir, claudeForce); err != nil {
-			t.end()
-			return nil, workspace{}, err
-		}
-	}
-	if ephemeral {
-		sayNote("Ephemeral: %s is deleted when %s exits or you detach, after its work is fetched here as box/* (--keep keeps it)", t.name, agent.title)
-	}
-	// Before the project, which a clone may need it for -- and before
-	// anything runs alongside, as it may ask for the token. Without one
-	// the run goes on: the box just can't reach GitHub.
-	if claudeGitHub == githubStore {
-		if err := storeGitHubToken(ctx, t.box); err != nil {
-			sayWarn("%v", err)
-		}
-	}
-	sess := newWorkspace(t.dir, claudeWorkspace)
-	// Each step reports itself above the spinner as it finishes (sayDone).
-	sp := startSpinner("Setting up " + bold(t.name))
-	if alongside == nil {
-		err = prepareSession(ctx, t, sess)
-	} else {
-		inParallel(
-			func() { err = prepareSession(ctx, t, sess) },
-			func() { alongside(t.box, sess) },
-		)
-	}
-	if err != nil {
-		sp.end("")
-	} else {
-		sp.finish(bold(t.name) + " is ready")
-	}
-	if err != nil {
-		t.end()
-		return nil, workspace{}, err
-	}
-	return t, sess, nil
-}
-
-// prepareSession puts the project on t's box, unless it's there, and
-// makes sess's worktree.
-func prepareSession(ctx context.Context, t *claudeTarget, sess workspace) error {
-	dir, name, box := t.dir, t.name, t.box
-	// Your git identity doesn't depend on the project being there yet, so
-	// it's set while the clone or copy runs.
-	identityErr := make(chan error, 1)
-	go func() { identityErr <- boxrun.CopyGitIdentity(ctx, box, dir) }()
-	defer func() {
-		if err := <-identityErr; err != nil {
-			sayWarn("couldn't set your git identity on %s: %v", name, err)
-		}
-	}()
-	if t.needsCopy {
-		// A git repository with an origin is cloned there, not copied:
-		// the default branch, plus a branch of the box's own to work on:
-		// a generated name's, or boxctl/<box name less the agent's>.
-		if url := boxrun.CloneURL(dir); url != "" {
-			branch := claudeBranch
-			if branch == "" {
-				branch = "boxctl/" + strings.TrimPrefix(name, agent.name+"-")
-			}
-			if err := cloneProject(ctx, box, dir, url, branch); err != nil {
-				return err
-			}
-		} else if err := boxrun.CopyProject(ctx, box, dir, os.Stderr, uploads); err != nil {
-			return err
-		}
-		if err := boxrun.MarkProject(ctx, box, dir); err != nil {
-			return err
-		}
-		t.needsCopy = false
-	} else if claudeWorkspace == "" {
-		sayNote("%s is already on %s; working with the box's copy (it isn't copied again)", dir, name)
-		if claudeHandoff != "" {
-			sayWarn("Your local changes since then aren't on the box: commit them and run boxctl %s push, or hand off to a fresh box with --box.", agent.name)
-		}
-	}
-	if sess.Name != "" {
-		if err := box.Run(ctx, boxrun.WorktreeScript(dir, sess.Name), nil); err != nil {
-			return fmt.Errorf("making the %s worktree on %s: %w", sess.Name, name, err)
-		}
-	}
-	return nil
 }
 
 // inParallel runs fns at once and returns when all have.

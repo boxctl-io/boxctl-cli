@@ -44,16 +44,6 @@ var ghToken = func(ctx context.Context) (string, error) {
 	return token, nil
 }
 
-// storeGitHubToken logs a token in to gh on the box and makes gh git's
-// credential helper there, for --github store.
-func storeGitHubToken(ctx context.Context, box *boxSSH) error {
-	token, err := readGitHubToken(ctx)
-	if err != nil {
-		return err
-	}
-	return loginGitHubToken(ctx, box, token)
-}
-
 // readGitHubToken is BOXCTL_GITHUB_TOKEN, or else the token gh has here.
 // It is apart from storing it so goal mode can fail before it makes a box.
 func readGitHubToken(ctx context.Context) (string, error) {
