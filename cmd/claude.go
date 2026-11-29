@@ -749,15 +749,41 @@ func authorizeKey(ctx context.Context, c *client.Client, name, key string) error
 	}
 	line := shellQuote(strings.TrimSpace(string(pub)))
 	script := "mkdir -p ~/.ssh && chmod 700 ~/.ssh && { grep -qxF " + line + " ~/.ssh/authorized_keys 2>/dev/null || echo " + line + " >>~/.ssh/authorized_keys; }"
-	res, err := c.Exec(ctx, name, script, 30*time.Second)
-	if err != nil {
-		return fmt.Errorf("authorizing boxctl's key on %s: %w", name, err)
+	// The server says a new box is ready once it's running (onctl's fc
+	// SSHReady), a moment before its sshd answers -- and it runs exec
+	// over ssh, so until then exec is ssh's own failure, exit 255, with
+	// nothing on stderr. That's tried again for a while.
+	deadline := time.Now().Add(authorizeRetryFor)
+	for {
+		res, err := c.Exec(ctx, name, script, 30*time.Second)
+		if err != nil {
+			return fmt.Errorf("authorizing boxctl's key on %s: %w", name, err)
+		}
+		if res.ExitCode == sshFailed && time.Now().Before(deadline) {
+			select {
+			case <-ctx.Done():
+				return ctx.Err()
+			case <-time.After(authorizeRetryDelay):
+			}
+			continue
+		}
+		if res.Error != "" || res.ExitCode != 0 {
+			return fmt.Errorf("authorizing boxctl's key on %s: exit %d: %s%s", name, res.ExitCode, res.Error, res.Stderr)
+		}
+		return nil
 	}
-	if res.Error != "" || res.ExitCode != 0 {
-		return fmt.Errorf("authorizing boxctl's key on %s: %s%s", name, res.Error, res.Stderr)
-	}
-	return nil
 }
+
+// sshFailed is ssh's exit code for a failure of its own (it couldn't
+// connect), as opposed to the remote command's.
+const sshFailed = 255
+
+// authorizeRetryFor bounds how long authorizeKey waits for a new box's
+// sshd, trying every authorizeRetryDelay. Variables for tests.
+var (
+	authorizeRetryFor   = 60 * time.Second
+	authorizeRetryDelay = time.Second
+)
 
 // boxSSH is ssh to one box: onctl's run.SSH, through `boxctl ssh-proxy`,
 // as root, with boxctl's key, over one shared connection (ControlMaster)
