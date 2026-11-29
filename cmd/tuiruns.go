@@ -147,7 +147,7 @@ func (m tuiModel) askKill(r backlogRun) (tea.Model, tea.Cmd) {
 	m.ask(fmt.Sprintf("Kill #%d's %s run on %s?", id, kind, box), body, func(m tuiModel) (tea.Model, tea.Cmd) {
 		c := m.c
 		return m, m.backlogChange(fmt.Sprintf("killed #%d's %s run; deleted %s", id, kind, box), func() error {
-			err := backlog.Update(mustBacklogPath(), func(q *backlog.Backlog) error {
+			err := updateBacklog(func(q *backlog.Backlog) error {
 				it := q.Item(id)
 				if it == nil {
 					return fmt.Errorf("no backlog item #%d", id)
