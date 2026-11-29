@@ -2,8 +2,6 @@ package cmd
 
 import (
 	"context"
-	"encoding/json"
-	"errors"
 	"fmt"
 	"io"
 	"maps"
@@ -18,6 +16,7 @@ import (
 
 	"github.com/boxctl-io/boxctl-cli/internal/backlog"
 	client "github.com/cdalar/onctl/pkg/boxesapi"
+	"github.com/cdalar/onctl/pkg/forge"
 )
 
 // The backlog's loop: what a pass observes and what it does about it. The
@@ -42,6 +41,9 @@ type backlogRunner struct {
 	mu        sync.Mutex
 	launching map[string]bool // boxes whose boxctl claude is running
 	wg        sync.WaitGroup
+
+	forgeMu sync.Mutex
+	code    forge.Code // the forge, once found
 }
 
 func newBacklogRunner(c *client.Client) (*backlogRunner, error) {
@@ -104,7 +106,7 @@ func (r *backlogRunner) pass(ctx context.Context) ([]backlogEvent, error) {
 			defer wg.Done()
 			sem <- struct{}{}
 			defer func() { <-sem }()
-			pr, err := observePR(ctx, repo, n, branch)
+			pr, err := r.observePR(ctx, repo, n, branch)
 			mu.Lock()
 			defer mu.Unlock()
 			if err != nil {
@@ -191,14 +193,22 @@ func (r *backlogRunner) do(ctx context.Context, a backlog.Action) backlogEvent {
 		}
 		return backlogEvent{text: fmt.Sprintf("#%d: deleted %s", a.Item, a.Box)}
 	case backlog.Rerun:
+		code, err := r.forge(ctx)
+		if err != nil {
+			return backlogEvent{fmt.Sprintf("#%d: re-running %s's failed jobs: %v", a.Item, a.Repo, err), true}
+		}
 		for _, id := range a.RunIDs {
-			if _, err := ghRun(ctx, "run", "rerun", strconv.FormatInt(id, 10), "--failed", "-R", a.Repo); err != nil {
+			if err := code.RerunFailed(ctx, a.Repo, id); err != nil {
 				return backlogEvent{fmt.Sprintf("#%d: re-running %s's failed jobs: %v", a.Item, a.Repo, err), true}
 			}
 		}
 		return backlogEvent{text: fmt.Sprintf("#%d: re-running the failed jobs of %s#%d", a.Item, a.Repo, a.PR)}
 	case backlog.UpdateBranch:
-		if _, err := ghRun(ctx, "api", "-X", "PUT", fmt.Sprintf("repos/%s/pulls/%d/update-branch", a.Repo, a.PR), "-f", "expected_head_sha="+a.SHA); err != nil {
+		code, err := r.forge(ctx)
+		if err == nil {
+			err = code.UpdateBranch(ctx, a.Repo, a.PR, a.SHA)
+		}
+		if err != nil {
 			return backlogEvent{fmt.Sprintf("#%d: updating %s#%d's branch: %v", a.Item, a.Repo, a.PR, err), true}
 		}
 		return backlogEvent{text: fmt.Sprintf("#%d: updating %s#%d's branch with its base", a.Item, a.Repo, a.PR)}
@@ -305,128 +315,42 @@ func isRefusal(msg string) bool {
 	return strings.Contains(msg, "active boxes") || strings.Contains(msg, "at capacity")
 }
 
-// ghRun runs gh with args, with gh's own reason when it fails.
-var ghRun = func(ctx context.Context, args ...string) ([]byte, error) {
-	ctx, cancel := context.WithTimeout(ctx, time.Minute)
-	defer cancel()
-	var stderr strings.Builder
-	c := exec.CommandContext(ctx, "gh", args...)
-	c.Stderr = &stderr
-	out, err := c.Output()
-	switch {
-	case errors.Is(err, exec.ErrNotFound):
-		return nil, errors.New("gh isn't installed")
-	case err != nil:
-		if line, _, _ := strings.Cut(strings.TrimSpace(stderr.String()), "\n"); line != "" {
-			return out, errors.New(line)
-		}
-		return out, err
-	}
-	return out, nil
-}
-
-const prQuery = `query($owner:String!,$name:String!,$n:Int!,$head:String!){repository(owner:$owner,name:$name){pullRequest(number:$n){
-state mergeable headRefOid baseRefName
-baseRef{compare(headRef:$head){behindBy}}
-commits(last:1){nodes{commit{statusCheckRollup{state contexts(first:100){nodes{
-... on CheckRun{name conclusion checkSuite{workflowRun{databaseId}}}
-... on StatusContext{context state}
-}}}}}}}}}`
-
-// observePR asks GitHub how pull request n of repo is: one GraphQL query.
-func observePR(ctx context.Context, repo string, n int, branch string) (*backlog.PR, error) {
-	owner, name, _ := strings.Cut(repo, "/")
-	out, err := ghRun(ctx, "api", "graphql", "-f", "query="+prQuery, "-f", "owner="+owner, "-f", "name="+name, "-F", "n="+strconv.Itoa(n), "-f", "head="+branch)
-	if err != nil && len(out) == 0 {
+// backlogForge is the forge the backlog's pull requests are on: GitHub,
+// with the token gh would use. A variable so tests can stand in for it.
+var backlogForge = func(ctx context.Context) (forge.Code, error) {
+	token, err := forge.GitHubToken(ctx, "github.com")
+	if err != nil {
 		return nil, err
 	}
-	return parsePR(out)
+	return forge.NewGitHub("github.com", token), nil
 }
 
-// parsePR reads observePR's answer.
-func parsePR(out []byte) (*backlog.PR, error) {
-	var resp struct {
-		Data struct {
-			Repository struct {
-				PullRequest *struct {
-					State       string `json:"state"`
-					Mergeable   string `json:"mergeable"`
-					HeadRefOid  string `json:"headRefOid"`
-					BaseRefName string `json:"baseRefName"`
-					BaseRef     *struct {
-						Compare *struct {
-							BehindBy int `json:"behindBy"`
-						} `json:"compare"`
-					} `json:"baseRef"`
-					Commits struct {
-						Nodes []struct {
-							Commit struct {
-								StatusCheckRollup *struct {
-									State    string `json:"state"`
-									Contexts struct {
-										Nodes []struct {
-											Name       string `json:"name"`
-											Conclusion string `json:"conclusion"`
-											CheckSuite *struct {
-												WorkflowRun *struct {
-													DatabaseID int64 `json:"databaseId"`
-												} `json:"workflowRun"`
-											} `json:"checkSuite"`
-											Context string `json:"context"`
-											State   string `json:"state"`
-										} `json:"nodes"`
-									} `json:"contexts"`
-								} `json:"statusCheckRollup"`
-							} `json:"commit"`
-						} `json:"nodes"`
-					} `json:"commits"`
-				} `json:"pullRequest"`
-			} `json:"repository"`
-		} `json:"data"`
-		Errors []struct {
-			Message string `json:"message"`
-		} `json:"errors"`
-	}
-	if err := json.Unmarshal(out, &resp); err != nil {
-		return nil, fmt.Errorf("reading GitHub's answer: %w", err)
-	}
-	p := resp.Data.Repository.PullRequest
-	if p == nil {
-		if len(resp.Errors) > 0 {
-			return nil, errors.New(resp.Errors[0].Message)
+// forge is backlogForge, found once.
+func (r *backlogRunner) forge(ctx context.Context) (forge.Code, error) {
+	r.forgeMu.Lock()
+	defer r.forgeMu.Unlock()
+	if r.code == nil {
+		code, err := backlogForge(ctx)
+		if err != nil {
+			return nil, err
 		}
-		return nil, errors.New("no such pull request")
+		r.code = code
 	}
-	pr := &backlog.PR{State: p.State, Mergeable: p.Mergeable, Head: p.HeadRefOid, Base: p.BaseRefName, Checks: "none"}
-	if p.BaseRef != nil && p.BaseRef.Compare != nil {
-		pr.BehindBy = p.BaseRef.Compare.BehindBy
+	return r.code, nil
+}
+
+// observePR asks the forge how pull request n of repo is.
+func (r *backlogRunner) observePR(ctx context.Context, repo string, n int, branch string) (*backlog.PR, error) {
+	code, err := r.forge(ctx)
+	if err != nil {
+		return nil, err
 	}
-	if len(p.Commits.Nodes) > 0 {
-		if roll := p.Commits.Nodes[0].Commit.StatusCheckRollup; roll != nil {
-			switch roll.State {
-			case "SUCCESS":
-				pr.Checks = "success"
-			case "FAILURE", "ERROR":
-				pr.Checks = "failure"
-			default: // PENDING, EXPECTED
-				pr.Checks = "pending"
-			}
-			for _, c := range roll.Contexts.Nodes {
-				switch {
-				case c.Name != "" && slices.Contains([]string{"FAILURE", "TIMED_OUT", "CANCELLED", "STARTUP_FAILURE", "ACTION_REQUIRED"}, c.Conclusion):
-					pr.Failed = append(pr.Failed, c.Name)
-					if c.CheckSuite != nil && c.CheckSuite.WorkflowRun != nil {
-						if id := c.CheckSuite.WorkflowRun.DatabaseID; !slices.Contains(pr.FailedRunIDs, id) {
-							pr.FailedRunIDs = append(pr.FailedRunIDs, id)
-						}
-					}
-				case c.Context != "" && (c.State == "FAILURE" || c.State == "ERROR"):
-					pr.Failed = append(pr.Failed, c.Context)
-				}
-			}
-		}
+	p, err := code.PR(ctx, repo, n, branch)
+	if err != nil {
+		return nil, err
 	}
-	return pr, nil
+	pr := backlog.PR(*p)
+	return &pr, nil
 }
 
 // mergeBacklogItem merges its pull request at the head CI passed on.
@@ -437,6 +361,9 @@ func mergeBacklogItem(ctx context.Context, it *backlog.Item, method string) erro
 	if it.ReadySHA == "" {
 		return fmt.Errorf("#%d isn't ready to merge (%s)", it.ID, orDash(it.Note))
 	}
-	_, err := ghRun(ctx, "pr", "merge", strconv.Itoa(it.PR), "--repo", it.Repo, "--"+method, "--match-head-commit", it.ReadySHA)
-	return err
+	code, err := backlogForge(ctx)
+	if err != nil {
+		return err
+	}
+	return code.Merge(ctx, it.Repo, it.PR, method, it.ReadySHA)
 }
