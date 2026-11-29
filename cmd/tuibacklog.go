@@ -9,7 +9,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/boxctl-io/boxctl-cli/internal/backlog"
+	"github.com/cdalar/onctl/pkg/backlog"
 	tea "github.com/charmbracelet/bubbletea"
 )
 
