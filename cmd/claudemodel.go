@@ -10,8 +10,8 @@ import (
 	"strings"
 	"unicode"
 
-	client "github.com/cdalar/onctl/pkg/boxesapi"
 	"github.com/boxctl-io/boxctl-cli/internal/config"
+	client "github.com/cdalar/onctl/pkg/boxesapi"
 )
 
 // Which model Claude runs on the box, and with what effort: --model and

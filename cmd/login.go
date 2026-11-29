@@ -9,8 +9,8 @@ import (
 	"os/signal"
 	"strings"
 
-	client "github.com/cdalar/onctl/pkg/boxesapi"
 	"github.com/boxctl-io/boxctl-cli/internal/config"
+	client "github.com/cdalar/onctl/pkg/boxesapi"
 
 	"github.com/spf13/cobra"
 	"golang.org/x/term"
