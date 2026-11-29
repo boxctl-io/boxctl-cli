@@ -102,18 +102,6 @@ func checkPRFlags(pr int, repos []string, issue int) error {
 	return nil
 }
 
-// cloneBranchScript clones url's branch into dir, for a --pr run. Like
-// cloneScript it refuses a directory that's there and maps every branch,
-// and it then fetches them all: a conflict fix merges origin/<default>.
-func cloneBranchScript(url, dir, branch string) string {
-	return `set -e
-[ ! -e ` + shellQuote(dir) + ` ] || { echo "` + dir + ` already exists on this box" >&2; exit 1; }
-mkdir -p "$(dirname ` + shellQuote(dir) + `)"
-GIT_TERMINAL_PROMPT=0 git clone -q --single-branch --branch ` + shellQuote(branch) + ` ` + shellQuote(url) + ` ` + shellQuote(dir) + `
-git -C ` + shellQuote(dir) + ` config remote.origin.fetch '+refs/heads/*:refs/remotes/origin/*'
-GIT_TERMINAL_PROMPT=0 git -C ` + shellQuote(dir) + ` fetch -q origin`
-}
-
 // prGoalPrompt is goalPrompt for a --pr run: the same goal, ending in a
 // push to the pull request's branch rather than a new pull request.
 func prGoalPrompt(goal, repo string, n int, branch string) string {

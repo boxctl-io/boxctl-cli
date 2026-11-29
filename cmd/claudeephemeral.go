@@ -4,10 +4,7 @@ import (
 	"context"
 	"fmt"
 	"path/filepath"
-	"strings"
 	"time"
-
-	boxrun "github.com/cdalar/onctl/pkg/run"
 )
 
 // An ephemeral run -- boxctl claude without --keep, --box,
@@ -30,45 +27,6 @@ func ephemeralRun() bool {
 // boxName).
 func ephemeralBoxName(ctx context.Context, dir string) (boxName, error) {
 	return newBoxName(ctx, filepath.Base(dir), claudePrompt)
-}
-
-// repoWorkPushed reports whether a --repo run's box can go: Claude has
-// quit, and nothing in its clones is only on the box -- no uncommitted
-// or stashed changes, no commit that isn't on a remote-tracking branch.
-// Whether a pull request was opened doesn't matter; one can be opened
-// from a pushed branch any time. A run that changed nothing can go too.
-// There's no local checkout to fetch into, so otherwise the box is kept.
-func repoWorkPushed(ctx context.Context, t *claudeTarget) bool {
-	if sessionRunning(ctx, t.box, t.sess) {
-		sayNote("%s is still running on %s, so it's kept -- attach with: %s", agent.title, bold(t.name), workspaceAttachHint(t.sess, t.name))
-		return false
-	}
-	out, err := t.box.Output(ctx, boxrun.UnpushedScript(t.repoDirs))
-	if err != nil {
-		sayWarn("couldn't check %s for work that isn't on GitHub (%v), so it's kept: boxctl rm %s when you're done with it", t.name, err, t.name)
-		return false
-	}
-	if left := strings.TrimSpace(string(out)); left != "" {
-		sayWarn("%s has work that isn't on GitHub, so it's kept:\n  %s\nPush it from boxctl %s --box %s, or boxctl rm %s to drop it.", t.name, strings.ReplaceAll(left, "\n", "\n  "), agent.name, t.name, t.name)
-		return false
-	}
-	return true
-}
-
-// end closes the ssh to t's box and, for an ephemeral run, saves its
-// work and deletes it. It runs on a context of its own: the run's may
-// have been cancelled by Ctrl-C.
-func (t *claudeTarget) end() {
-	discard := false
-	if t.ephemeral {
-		ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
-		discard = repoWorkPushed(ctx, t)
-		cancel()
-	}
-	t.box.Close()
-	if discard {
-		discardBox(t.name)
-	}
 }
 
 // discardBox deletes this run's box.

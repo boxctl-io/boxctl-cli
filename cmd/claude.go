@@ -2,7 +2,6 @@ package cmd
 
 import (
 	"context"
-	"errors"
 	"fmt"
 	"os"
 	"os/exec"
@@ -305,76 +304,6 @@ func inParallel(fns ...func()) {
 	wg.Wait()
 }
 
-// sessionRunning reports whether sess's agent is running on the box, in
-// its multiplexer.
-func sessionRunning(ctx context.Context, box *boxSSH, sess workspace) bool {
-	return box.Run(ctx, mux.Running(sess), nil) == nil
-}
-
-// startSession starts the agent in sess with --prompt and args, unless
-// it's running already, and attaches to it unless --detach says not to.
-func startSession(ctx context.Context, t *claudeTarget, sess workspace, running bool, args []string) error {
-	if running {
-		if given := newSessionOnly(args); given != "" {
-			fmt.Fprintf(os.Stderr, "%s is already running there; attaching to it (%s only apply to a new session).\n", agent.title, given)
-		}
-	}
-	// A box that outlives the run keeps its session when the agent exits;
-	// an ephemeral one ends with it (end fetches and deletes on that),
-	// unless you only detached, which keeps the box (below).
-	sess.Ephemeral = t.ephemeral
-	line := commandLine(sess, claudePrompt, args)
-	if claudeDetach {
-		if !running {
-			if err := t.box.Run(ctx, mux.Start(sess, line, true), nil); err != nil {
-				return fmt.Errorf("starting %s on %s: %w", agent.title, t.name, err)
-			}
-		}
-		sayDone("%s is running on %s -- attach with: %s", agent.title, bold(t.name), workspaceAttachHint(sess, t.name))
-		return nil
-	}
-	err := attachClaude(ctx, t.box, sess, mux.Start(sess, line, false))
-	if errors.Is(err, errConnectionLost) {
-		// The session is still running there, so its box isn't this
-		// run's to end: an ephemeral one is kept, work and all.
-		t.ephemeral = false
-		return fmt.Errorf("lost the connection to %s, where %s is still running -- attach again with: %s", t.name, agent.title, workspaceAttachHint(sess, t.name))
-	}
-	if err == nil && t.ephemeral {
-		// Detaching (Ctrl-b d in tmux, Ctrl-b q in herdr) returns here with the agent still
-		// running -- maybe an ongoing session -- so the box isn't this
-		// run's to end either.
-		sctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
-		defer cancel()
-		if sessionRunning(sctx, t.box, sess) {
-			t.ephemeral = false
-			sayNote("%s is still running on %s, so it's kept -- attach with: %s", agent.title, bold(t.name), workspaceAttachHint(sess, t.name))
-		}
-	}
-	return err
-}
-
-// newSessionOnly names what was given of what only a new session takes:
-// --prompt, --model, --effort and arguments for the agent; "" for none.
-func newSessionOnly(args []string) string {
-	var given []string
-	for _, f := range []struct{ name, v string }{{"--prompt", claudePrompt}, {"--model", claudeModelFlag}, {"--effort", claudeEffortFlag}} {
-		if f.v != "" {
-			given = append(given, f.name)
-		}
-	}
-	if len(args) > 0 {
-		given = append(given, agent.bin+" arguments")
-	}
-	switch len(given) {
-	case 0:
-		return ""
-	case 1:
-		return given[0]
-	}
-	return strings.Join(given[:len(given)-1], ", ") + " and " + given[len(given)-1]
-}
-
 // resolveWorkspace checks --workspace and --own-box, and turns --own-box
 // into the workspace's own box: <agent>-<project>-<name>, where it's the
 // main checkout.
@@ -397,27 +326,6 @@ func resolveWorkspace() error {
 	}
 	claudeWorkspace = ""
 	return nil
-}
-
-// attachClaude attaches to Claude on the box. A dropped connection is
-// reconnected (see reattach) rather than taken for the end of the
-// session; errConnectionLost means you gave up on reconnecting, with
-// Claude still running there.
-func attachClaude(ctx context.Context, box *boxSSH, sess workspace, command string) error {
-	return reattach(ctx, box, sess, func() error { return box.Attach(ctx, command, nil, terminal) })
-}
-
-// claudeTarget is the project here and its box, reachable over ssh.
-type claudeTarget struct {
-	dir, name string
-	box       *boxSSH
-	// ephemeral: the box is this run's, deleted by end.
-	ephemeral bool
-	// repoDirs, for a --repo run: the clones end checks are on GitHub
-	// (repoWorkPushed) instead of fetching them here; sess is the
-	// session that keeps the box while it runs.
-	repoDirs []string
-	sess     workspace
 }
 
 // openBox is the project's box as fetch, push and ls reach it: one

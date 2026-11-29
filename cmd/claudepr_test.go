@@ -4,9 +4,6 @@ import (
 	"context"
 	"net/http"
 	"net/http/httptest"
-	"os"
-	"os/exec"
-	"path/filepath"
 	"strings"
 	"testing"
 )
@@ -61,40 +58,6 @@ func TestPRBranch(t *testing.T) {
 		if _, err := prBranch(ctx, "o/r", n, "tok"); err == nil || !strings.Contains(err.Error(), want) {
 			t.Errorf("#%d: %v, want %q", n, err, want)
 		}
-	}
-}
-
-func TestCloneBranchScript(t *testing.T) {
-	t.Setenv("GIT_CONFIG_GLOBAL", os.DevNull)
-	root := t.TempDir()
-	origin := filepath.Join(root, "origin")
-	git := []string{"-c", "user.name=t", "-c", "user.email=t@t"}
-	run(t, root, "git", "init", "-q", "-b", "main", origin)
-	write(t, filepath.Join(origin, "a.txt"), "a")
-	run(t, origin, append([]string{"git"}, append(git, "add", ".")...)...)
-	run(t, origin, append([]string{"git"}, append(git, "commit", "-q", "-m", "init")...)...)
-	run(t, origin, "git", "checkout", "-q", "-b", "fix/x")
-	write(t, filepath.Join(origin, "b.txt"), "b")
-	run(t, origin, append([]string{"git"}, append(git, "add", ".")...)...)
-	run(t, origin, append([]string{"git"}, append(git, "commit", "-q", "-m", "fix")...)...)
-
-	dir := filepath.Join(root, "box", "n")
-	script := cloneBranchScript(origin, dir, "fix/x")
-	if out, err := exec.Command("sh", "-c", script).CombinedOutput(); err != nil {
-		t.Fatalf("%v: %s", err, out)
-	}
-	if head := strings.TrimSpace(sh(t, "git -C "+dir+" rev-parse --abbrev-ref HEAD")); head != "fix/x" {
-		t.Errorf("HEAD = %q", head)
-	}
-	// The default branch is there to merge, and plain git push has an upstream.
-	if err := exec.Command("git", "-C", dir, "rev-parse", "--verify", "-q", "origin/main").Run(); err != nil {
-		t.Errorf("origin/main wasn't fetched: %v", err)
-	}
-	if up := strings.TrimSpace(sh(t, "git -C "+dir+" rev-parse --abbrev-ref @{u}")); up != "origin/fix/x" {
-		t.Errorf("upstream = %q", up)
-	}
-	if out, err := exec.Command("sh", "-c", script).CombinedOutput(); err == nil || !strings.Contains(string(out), "already exists") {
-		t.Errorf("second clone: %v %s", err, out)
 	}
 }
 

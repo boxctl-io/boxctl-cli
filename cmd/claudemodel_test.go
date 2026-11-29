@@ -408,21 +408,3 @@ func TestModelControlCharRefused(t *testing.T) {
 		}
 	}
 }
-
-func TestReattachWarnsOfModel(t *testing.T) {
-	agent = claudeAgent
-	t.Cleanup(func() { claudePrompt = "" })
-	setModelFlags(t, "", "")
-	if got := newSessionOnly(nil); got != "" {
-		t.Errorf("nothing given: %q", got)
-	}
-	setModelFlags(t, "opus", "")
-	if got := newSessionOnly(nil); got != "--model" {
-		t.Errorf("--model: %q", got)
-	}
-	setModelFlags(t, "opus", "high")
-	claudePrompt = "hi"
-	if got := newSessionOnly([]string{"--verbose"}); got != "--prompt, --model, --effort and claude arguments" {
-		t.Errorf("all: %q", got)
-	}
-}

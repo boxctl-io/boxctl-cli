@@ -6,11 +6,13 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"os/signal"
 	"path"
 	"regexp"
 	"slices"
 	"strconv"
 	"strings"
+	"syscall"
 	"time"
 
 	"github.com/boxctl-io/boxctl-cli/internal/backlog"
@@ -448,94 +450,78 @@ func runRepo(cmd *cobra.Command, args []string) error {
 	}
 	newBoxImage, newBoxImageWhy = runImage(ctx, newClient(), localDir, repos, token)
 
-	box, created, err := connectClaudeBox(ctx, name, "", true, cmd.Flags().Changed("idle-ttl"))
+	ctx, stop := signal.NotifyContext(ctx, os.Interrupt, syscall.SIGTERM)
+	defer stop()
+	gh := boxrun.GitHubOff
+	if claudeGitHub == githubStore {
+		gh = boxrun.GitHubStore
+	}
+	s, err := boxrun.Open(ctx, &claudeBoxes{c: newClient()}, boxrun.Options{
+		// DirSet: the repositories are the project, whatever --box holds.
+		Repos: repos, DirSet: true, Box: name,
+		Create: true, Spec: claudeSpec(cmd.Flags().Changed("idle-ttl")),
+		Branch: branch, BranchExists: claudePR != 0,
+		Agent: agent.runAgent(), Mux: mux, MuxSet: muxExplicit,
+		GitHub: gh, GitHubSet: true,
+		GitHubToken: func(string, string) (string, error) { return token, nil },
+		Env:         env, APIKey: apiKey, Args: args, Detach: claudeDetach,
+		// An attended run's box goes when it ends, once its work is on
+		// GitHub; an unattended run's stays until the server pauses it.
+		Ephemeral: goal == "" && ephemeralRun(),
+		// The harness goes on top of your configuration; rules that
+		// didn't arrive end the run.
+		Configure: func(ctx context.Context, box *boxSSH) error { return applyHarness(ctx, box) },
+		Command:   "boxctl " + agent.name, Destroy: "boxctl rm",
+		Progress: &progressLines{}, Terminal: terminal,
+	})
 	if err != nil {
 		return err
 	}
-	if !created {
-		relabelModel(ctx, name)
-	}
-	sess := workspace{Dir: workDir, Session: agent.name}
-	// An attended run's box goes when it ends, once its work is on GitHub
-	// (repoWorkPushed); an unattended run's stays until the server pauses it. Until
-	// Claude is running, though, a box this run made holds nothing of
+	// Until Claude is running, a box this run made holds nothing of
 	// yours: if setting it up fails (a mistyped --repo, say), it's deleted
 	// rather than left idle -- with no run on it, it never reports the
 	// status the server's reaper waits for.
-	t := &claudeTarget{dir: workDir, name: name, box: box, ephemeral: goal == "" && ephemeralRun(), repoDirs: dirs, sess: sess}
 	started := false
 	defer func() {
-		if started || !created {
-			t.end()
+		if started || !s.Created {
+			s.End()
 			return
 		}
-		box.Close()
-		discardBox(name)
+		s.Box.Close()
+		discardBox(s.Name)
 	}()
-
-	if token != "" {
-		if err := loginGitHubToken(ctx, box, token); err != nil {
-			return err
-		}
+	if !s.Created {
+		relabelModel(ctx, name)
 	}
-	if err := boxrun.CopyGitIdentity(ctx, box, ""); err != nil {
-		fmt.Fprintf(os.Stderr, "warning: couldn't set your git identity on %s: %v\n", name, err)
-	}
-	for i, repo := range repos {
-		fmt.Fprintf(os.Stderr, "Cloning %s on %s...\n", repo, name)
-		clone := boxrun.CloneScript("https://github.com/"+repo+".git", dirs[i], branch)
-		if claudePR != 0 {
-			clone = cloneBranchScript("https://github.com/"+repo+".git", dirs[i], branch)
-		}
-		if err := box.Run(ctx, clone, nil); err != nil {
-			return fmt.Errorf("cloning %s on %s: %w", repo, name, err)
-		}
-	}
-	if err := boxrun.MarkProject(ctx, box, workDir); err != nil {
+	sp := startSpinner("Setting up " + bold(name))
+	if err := s.Prepare(ctx); err != nil {
+		sp.end("")
 		return err
 	}
-	if err := boxrun.CopyClaudeConfig(ctx, box, os.Stderr, uploads); err != nil {
-		fmt.Fprintf(os.Stderr, "warning: couldn't copy your Claude configuration: %v\n", err)
-	}
-	if err := applyHarness(ctx, box); err != nil {
-		return err
-	}
-	if err := box.Run(ctx, agent.setupScript(), nil); err != nil {
-		return fmt.Errorf("installing Claude Code on %s: %w", name, err)
-	}
-	if err := box.Run(ctx, boxrun.StateScript(append([]string{workDir}, dirs...), boxrun.LocalClaudeTheme(), apiKey), nil); err != nil {
-		fmt.Fprintf(os.Stderr, "warning: couldn't skip Claude's first-run setup on %s: %v\n", name, err)
-	}
+	sp.finish(bold(name) + " is ready")
 
 	if goal == "" {
-		if err := boxrun.StageEnv(ctx, box, sess, env); err != nil {
-			return fmt.Errorf("passing Claude its credentials: %w", err)
-		}
-		if t.ephemeral {
-			fmt.Fprintf(os.Stderr, "On branch %s. %s is deleted when Claude quits, unless it has work that isn't pushed to GitHub (--keep keeps it).\n", branch, name)
-		} else {
-			fmt.Fprintf(os.Stderr, "On branch %s. Come back to Claude with: boxctl claude --box %s\n", branch, name)
-		}
 		started = true
-		return startSession(ctx, t, sess, false, args)
+		return s.Start(ctx)
 	}
 
+	sess := boxrun.NewWorkspace(workDir, "")
 	sess.Session = agent.name + "-goal-" + id
 	g := goalRun{dir: workDir, repoDirs: dirs, branch: branch, goalDir: boxGoalsDir + "/" + id, envFile: sess.EnvFile(), args: args}
-	if err := boxrun.StageEnv(ctx, box, sess, env); err != nil {
+	if err := boxrun.StageEnv(ctx, s.Box, sess, env); err != nil {
 		return fmt.Errorf("passing Claude its credentials: %w", err)
 	}
 	prompt := goalPrompt(goal, repos, dirs, branch)
 	if claudePR != 0 {
 		prompt = prGoalPrompt(goal, repos[0], claudePR, branch)
 	}
-	if err := box.Run(ctx, "umask 077 && mkdir -p "+shellQuote(g.goalDir)+" && cat >"+shellQuote(g.goalDir+"/prompt.txt"), strings.NewReader(prompt)); err != nil {
+	if err := s.Box.Run(ctx, "umask 077 && mkdir -p "+shellQuote(g.goalDir)+" && cat >"+shellQuote(g.goalDir+"/prompt.txt"), strings.NewReader(prompt)); err != nil {
 		return fmt.Errorf("writing the task on %s: %w", name, err)
 	}
-	if err := box.Run(ctx, "cat >"+shellQuote(g.goalDir+"/run.sh")+" && ln -sfn "+shellQuote(g.goalDir)+" "+boxGoalsDir+"/latest", strings.NewReader(g.runnerScript())); err != nil {
+	if err := s.Box.Run(ctx, "cat >"+shellQuote(g.goalDir+"/run.sh")+" && ln -sfn "+shellQuote(g.goalDir)+" "+boxGoalsDir+"/latest", strings.NewReader(g.runnerScript())); err != nil {
 		return fmt.Errorf("writing the runner on %s: %w", name, err)
 	}
-	if err := box.Run(ctx, mux.Start(sess, "sh "+shellQuote(g.goalDir+"/run.sh"), true), nil); err != nil {
+	if err := s.Box.Run(ctx, s.Mux.Start(sess, "sh "+shellQuote(g.goalDir+"/run.sh"), true), nil); err != nil {
 		return fmt.Errorf("starting Claude on %s: %w", name, err)
 	}
 	started = true
