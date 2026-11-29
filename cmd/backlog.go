@@ -14,6 +14,8 @@ import (
 
 	"github.com/boxctl-io/boxctl-cli/internal/backlog"
 	"github.com/spf13/cobra"
+
+	boxrun "github.com/cdalar/onctl/pkg/run"
 )
 
 // boxctl backlog: tasks waiting to become pull requests, worked on by
@@ -95,7 +97,7 @@ var backlogAddCmd = &cobra.Command{
 			if err != nil {
 				return err
 			}
-			if repo = githubRepo(dir); repo == "" {
+			if repo = boxrun.GitHubRepo(dir); repo == "" {
 				return fmt.Errorf("--repo owner/name: %s has no GitHub origin", dir)
 			}
 		}

@@ -12,6 +12,8 @@ import (
 
 	"github.com/boxctl-io/boxctl-cli/internal/client"
 	"github.com/spf13/cobra"
+
+	boxrun "github.com/cdalar/onctl/pkg/run"
 )
 
 // lsCmd is an agent's ls subcommand.
@@ -76,7 +78,7 @@ func claudeList(ctx context.Context) error {
 	// Then the runs' boxes, as boxctl ls -p -a lists them, plus every
 	// unattended run's: a task needs no checkout to start from, so it's
 	// listed wherever ls runs.
-	repo := githubRepo(dir)
+	repo := boxrun.GitHubRepo(dir)
 	vms = slices.DeleteFunc(vms, func(vm client.VM) bool {
 		if a := vm.Labels["boxctl.agent"]; a != "" && a != agent.name {
 			return true

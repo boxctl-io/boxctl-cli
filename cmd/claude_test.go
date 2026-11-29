@@ -3,16 +3,16 @@ package cmd
 import (
 	"archive/tar"
 	"bytes"
-	"encoding/json"
 	"io"
 	"os"
 	"os/exec"
 	"path/filepath"
-	"reflect"
 	"strings"
 	"testing"
 
 	"github.com/spf13/cobra"
+
+	boxrun "github.com/cdalar/onctl/pkg/run"
 )
 
 func TestClaudeBoxName(t *testing.T) {
@@ -88,64 +88,6 @@ func write(t *testing.T, p, content string) {
 	}
 }
 
-func TestProjectFilesFollowsGit(t *testing.T) {
-	if _, err := exec.LookPath("git"); err != nil {
-		t.Skip("no git")
-	}
-	// Only the repository's own rules: a global excludesFile (most Macs
-	// ignore .DS_Store there) would change what git lists.
-	t.Setenv("GIT_CONFIG_GLOBAL", os.DevNull)
-	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
-	dir := t.TempDir()
-	run(t, dir, "git", "init", "-q")
-	write(t, filepath.Join(dir, ".gitignore"), "node_modules/\n*.log\n")
-	write(t, filepath.Join(dir, "a.txt"), "a")
-	write(t, filepath.Join(dir, "gone.txt"), "x")
-	run(t, dir, "git", "add", "-A")
-	run(t, dir, "git", "-c", "user.email=t@t", "-c", "user.name=t", "commit", "-qm", "init")
-	write(t, filepath.Join(dir, "new/b.txt"), "b")                    // untracked
-	write(t, filepath.Join(dir, "node_modules/x.js"), "x")            // ignored
-	write(t, filepath.Join(dir, "debug.log"), "x")                    // ignored
-	write(t, filepath.Join(dir, ".DS_Store"), "x")                    // untracked, but Finder's
-	if err := os.Remove(filepath.Join(dir, "gone.txt")); err != nil { // deleted, not staged
-		t.Fatal(err)
-	}
-
-	files, err := projectFiles(dir)
-	if err != nil {
-		t.Fatal(err)
-	}
-	var work []string
-	hasGit := false
-	for _, f := range files {
-		if strings.HasPrefix(f, ".git/") {
-			hasGit = true
-			continue
-		}
-		work = append(work, f)
-	}
-	want := []string{".DS_Store", ".gitignore", "a.txt", "new/b.txt"}
-	if !reflect.DeepEqual(work, want) {
-		t.Errorf("working-tree files %v, want %v", work, want)
-	}
-	if !hasGit {
-		t.Error(".git wasn't included")
-	}
-}
-
-func TestProjectFilesOutsideGit(t *testing.T) {
-	dir := t.TempDir()
-	write(t, filepath.Join(dir, "a/b.txt"), "b")
-	write(t, filepath.Join(dir, ".DS_Store"), "x")
-	files, err := projectFiles(dir)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if !reflect.DeepEqual(files, []string{"a/b.txt"}) {
-		t.Fatalf("got %v", files)
-	}
-}
-
 func TestAddFilesKeepsModesAndLinks(t *testing.T) {
 	dir := t.TempDir()
 	write(t, filepath.Join(dir, "run.sh"), "#!/bin/sh\n")
@@ -157,7 +99,7 @@ func TestAddFilesKeepsModesAndLinks(t *testing.T) {
 	}
 	var buf bytes.Buffer
 	tw := tar.NewWriter(&buf)
-	if err := addFiles(tw, dir, []string{"link", "missing", "run.sh"}); err != nil {
+	if err := boxrun.AddFiles(tw, dir, []string{"link", "missing", "run.sh"}); err != nil {
 		t.Fatal(err)
 	}
 	if err := tw.Close(); err != nil {
@@ -186,26 +128,6 @@ func TestAddFilesKeepsModesAndLinks(t *testing.T) {
 	}
 }
 
-func TestConfigFilesSkipsBuildOutput(t *testing.T) {
-	src := t.TempDir()
-	write(t, filepath.Join(src, "CLAUDE.md"), "hi")
-	write(t, filepath.Join(src, "skills/s/SKILL.md"), "skill")
-	write(t, filepath.Join(src, "skills/s/node_modules/pkg/index.js"), "x")
-	write(t, filepath.Join(src, "skills/s/.git/HEAD"), "ref")
-	write(t, filepath.Join(src, "skills/.DS_Store"), "x")
-	write(t, filepath.Join(src, "projects/p.jsonl"), "not config")
-	files, size, err := configFiles(src)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if want := []string{"CLAUDE.md", "skills/s/SKILL.md"}; !reflect.DeepEqual(files, want) {
-		t.Errorf("files %v, want %v", files, want)
-	}
-	if size != 7 {
-		t.Errorf("size %d, want 7", size)
-	}
-}
-
 func TestUploadProgressLine(t *testing.T) {
 	p := &uploadProgress{label: "cfg", total: 4 << 20}
 	if _, err := p.Write(make([]byte, 1<<20)); err != nil {
@@ -217,25 +139,6 @@ func TestUploadProgressLine(t *testing.T) {
 	p.done = 5 << 20 // tar headers can take it past total
 	if got, want := p.line(), "cfg [########################] 4.0 MB / 4.0 MB 100%"; got != want {
 		t.Errorf("line %q, want %q", got, want)
-	}
-}
-
-func TestBoxSettingsDropsMachineSpecificKeys(t *testing.T) {
-	p := filepath.Join(t.TempDir(), "settings.json")
-	write(t, p, `{"model":"opus","permissions":{"allow":["Bash(ls)"]},"hooks":{"Stop":[]},"statusLine":{"command":"~/bin/x"},"env":{"SECRET":"1"},"enabledPlugins":{"x@y":true}}`)
-	data, err := boxSettings(p)
-	if err != nil {
-		t.Fatal(err)
-	}
-	var got map[string]any
-	if err := json.Unmarshal(data, &got); err != nil {
-		t.Fatal(err)
-	}
-	if len(got) != 2 || got["model"] != "opus" || got["permissions"] == nil {
-		t.Fatalf("got %v", got)
-	}
-	if data, err := boxSettings(filepath.Join(t.TempDir(), "none.json")); err != nil || data != nil {
-		t.Fatalf("missing settings.json: %s %v", data, err)
 	}
 }
 

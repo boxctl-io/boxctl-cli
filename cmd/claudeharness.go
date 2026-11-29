@@ -12,6 +12,8 @@ import (
 	"strings"
 
 	"github.com/boxctl-io/boxctl-cli/internal/client"
+
+	boxrun "github.com/cdalar/onctl/pkg/run"
 )
 
 // --harness: rules for Claude on the box that don't belong in your own
@@ -106,7 +108,7 @@ func loadHarness(dir string) (*harness, error) {
 		h.managed = append(h.managed, name)
 		h.size += st.Size()
 	}
-	files, size, err := configFilesIn(dir, harnessConfigEntries)
+	files, size, err := boxrun.ConfigFilesIn(dir, harnessConfigEntries)
 	if err != nil {
 		return nil, err
 	}
@@ -129,15 +131,15 @@ func (h *harness) apply(ctx context.Context, box *boxSSH) error {
 	}
 	progress := newUploadProgress("Copying the harness "+bold(h.label), h.size)
 	if len(h.managed) > 0 {
-		err := streamTar(ctx, box, "mkdir -p "+harnessManagedDir+" && tar -xzf - -C "+harnessManagedDir+" && chmod 0644 "+harnessManagedDir+"/*", progress,
-			func(tw *tar.Writer) error { return addFiles(tw, h.dir, h.managed) })
+		err := boxrun.StreamTar(ctx, box, "mkdir -p "+harnessManagedDir+" && tar -xzf - -C "+harnessManagedDir+" && chmod 0644 "+harnessManagedDir+"/*", progress,
+			func(tw *tar.Writer) error { return boxrun.AddFiles(tw, h.dir, h.managed) })
 		if err != nil {
 			return fmt.Errorf("harness: %w", err)
 		}
 	}
 	if len(h.config) > 0 {
-		err := streamTar(ctx, box, "mkdir -p ~/.claude && tar -xzf - -C ~/.claude", progress,
-			func(tw *tar.Writer) error { return addFiles(tw, h.dir, h.config) })
+		err := boxrun.StreamTar(ctx, box, "mkdir -p ~/.claude && tar -xzf - -C ~/.claude", progress,
+			func(tw *tar.Writer) error { return boxrun.AddFiles(tw, h.dir, h.config) })
 		if err != nil {
 			return fmt.Errorf("harness: %w", err)
 		}

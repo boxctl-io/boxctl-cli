@@ -16,6 +16,8 @@ import (
 	"github.com/boxctl-io/boxctl-cli/internal/client"
 	"github.com/spf13/cobra"
 	"golang.org/x/term"
+
+	boxrun "github.com/cdalar/onctl/pkg/run"
 )
 
 var lsCmd = &cobra.Command{
@@ -42,7 +44,7 @@ var lsCmd = &cobra.Command{
 			if err != nil {
 				return err
 			}
-			repo := githubRepo(dir)
+			repo := boxrun.GitHubRepo(dir)
 			vms = slices.DeleteFunc(vms, func(vm client.VM) bool { return !inProject(vm, dir, repo) })
 			none = "No boxes for " + dir + "."
 		}

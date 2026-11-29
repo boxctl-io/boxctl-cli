@@ -5,6 +5,8 @@ import (
 	"errors"
 	"strings"
 	"testing"
+
+	boxrun "github.com/cdalar/onctl/pkg/run"
 )
 
 func TestReadGitHubToken(t *testing.T) {
@@ -38,7 +40,7 @@ func TestReadGitHubToken(t *testing.T) {
 func TestGitHubRepo(t *testing.T) {
 	dir := t.TempDir()
 	run(t, dir, "git", "init", "-q")
-	if githubRepo(dir) != "" {
+	if boxrun.GitHubRepo(dir) != "" {
 		t.Error("no origin should give no repo")
 	}
 	run(t, dir, "git", "remote", "add", "origin", "https://example.com/placeholder")
@@ -50,7 +52,7 @@ func TestGitHubRepo(t *testing.T) {
 	} {
 		run(t, dir, "git", "remote", "remove", "origin")
 		run(t, dir, "git", "remote", "add", "origin", url)
-		if got := githubRepo(dir); got != want {
+		if got := boxrun.GitHubRepo(dir); got != want {
 			t.Errorf("%s: got %q, want %q", url, got, want)
 		}
 	}
