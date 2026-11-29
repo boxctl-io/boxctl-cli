@@ -155,13 +155,13 @@ func listBoxSessions(ctx context.Context, tw *tabwriter.Writer, dir string) (int
 	if t.needsCopy {
 		return 0, nil
 	}
-	out, err := t.box.Output(ctx, "git -C "+shellQuote(dir)+" worktree list --porcelain 2>/dev/null; echo '--sessions--'; "+mux.list())
+	out, err := t.box.Output(ctx, "git -C "+shellQuote(dir)+" worktree list --porcelain 2>/dev/null; echo '--sessions--'; "+mux.List())
 	if err != nil {
 		return 0, err
 	}
 	porcelain, sessions, _ := strings.Cut(string(out), "--sessions--")
 	branches := worktreeBranches(porcelain)
-	activity := mux.parseList(sessions)
+	activity := mux.ParseList(sessions)
 	worktrees := parseWorktrees(porcelain, dir)
 	sort.SliceStable(worktrees, func(i, j int) bool { return worktrees[i].name < worktrees[j].name })
 	for _, w := range worktrees {
@@ -171,7 +171,7 @@ func listBoxSessions(ctx context.Context, tw *tabwriter.Writer, dir string) (int
 			name = "(main)"
 		}
 		state, active := "stopped", "-"
-		if a, ok := activity[s.session]; ok {
+		if a, ok := activity[s.Session]; ok {
 			state, active = "running", a
 		}
 		branch := branches[w.dir]

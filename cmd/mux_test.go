@@ -9,6 +9,8 @@ import (
 	"time"
 
 	"github.com/spf13/cobra"
+
+	boxrun "github.com/cdalar/onctl/pkg/run"
 )
 
 // fakeHerdr puts a herdr on PATH that logs its calls to the returned
@@ -54,9 +56,9 @@ func boxPaths(t *testing.T) (marker, runDir string) {
 	t.Helper()
 	dir := t.TempDir()
 	marker, runDir = filepath.Join(dir, "boxctl", "mux"), filepath.Join(dir, "run")
-	oldMarker, oldRunDir := muxMarker, muxRunDir
-	muxMarker, muxRunDir = marker, runDir
-	t.Cleanup(func() { muxMarker, muxRunDir = oldMarker, oldRunDir })
+	oldMarker, oldRunDir := boxrun.MuxMarker, boxrun.RunDir
+	boxrun.MuxMarker, boxrun.RunDir = marker, runDir
+	t.Cleanup(func() { boxrun.MuxMarker, boxrun.RunDir = oldMarker, oldRunDir })
 	return marker, runDir
 }
 
@@ -77,9 +79,10 @@ func TestHerdrStart(t *testing.T) {
 	log := fakeHerdr(t)
 	marker, runDir := boxPaths(t)
 	s := newWorkspace("/w/my app", "")
+	s.Ephemeral = true
 	line := `exec claude 'fix "it"'`
 	start := func(detached bool) string {
-		out, err := exec.Command("sh", "-c", (herdrMux{}).start(s, line, detached)).CombinedOutput()
+		out, err := exec.Command("sh", "-c", (herdrMux{}).Start(s, line, detached)).CombinedOutput()
 		if err != nil {
 			t.Fatalf("%v: %s", err, out)
 		}
@@ -97,7 +100,9 @@ func TestHerdrStart(t *testing.T) {
 		"server\n",
 		"integration install claude\n",
 		"workspace create --cwd /w/my app --label claude --focus\n",
-		"pane run w1:p1 sh " + shellQuote(runDir+"/claude.cmd") + "; herdr server stop\n", // ephemeral: the attach must return
+		// Ephemeral: the attach must return when Claude exits, unless the
+		// run kept the box (it removes the stop file then).
+		"pane run w1:p1 sh " + shellQuote(runDir+"/claude.cmd") + "; [ ! -e " + shellQuote(boxrun.HerdrStopFile(s)) + " ] || herdr server stop\n",
 	} {
 		if !strings.Contains(calls, want) {
 			t.Errorf("first start: no %q in:\n%s", want, calls)
@@ -121,13 +126,13 @@ func TestHerdrStartDetached(t *testing.T) {
 	_, runDir := boxPaths(t)
 	t.Setenv("FAKE_HERDR_SERVER_SECS", "5")
 	s := newWorkspace("/w/app", "auth")
-	s.shellAfter = true
+	// Not Ephemeral: a shell after the agent.
 	// Over ssh, the start returns when its output closes: the server it
 	// leaves running must not hold it (a goal launch hung until the box
 	// went), so CombinedOutput's pipe has to close long before the server
 	// ends.
 	start := time.Now()
-	out, err := exec.Command("sh", "-c", (herdrMux{}).start(s, "claude; exec bash", true)).CombinedOutput()
+	out, err := exec.Command("sh", "-c", (herdrMux{}).Start(s, "claude; exec bash", true)).CombinedOutput()
 	if err != nil {
 		t.Fatalf("%v: %s", err, out)
 	}
@@ -145,27 +150,27 @@ func TestHerdrStartDetached(t *testing.T) {
 
 func TestHerdrRunningAndList(t *testing.T) {
 	s := newWorkspace("/w/app", "")
-	if got := (herdrMux{}).running(s); !strings.Contains(got, `'"label":"claude"'`) {
+	if got := (herdrMux{}).Running(s); !strings.Contains(got, `'"label":"claude"'`) {
 		t.Error(got)
 	}
 	list := `{"id":"cli:workspace:list","result":{"type":"workspace_list","workspaces":[` +
 		`{"active_tab_id":"w1:t1","agent_status":"working","focused":true,"label":"claude","number":1,"pane_count":1,"tab_count":1,"workspace_id":"w1"},` +
 		`{"active_tab_id":"w2:t1","agent_status":"blocked","focused":false,"label":"claude-auth","number":2,"pane_count":1,"tab_count":1,"workspace_id":"w2"}]}}`
-	got := (herdrMux{}).parseList(list)
+	got := (herdrMux{}).ParseList(list)
 	if got["claude"] != "working" || got["claude-auth"] != "blocked" || len(got) != 2 {
 		t.Errorf("parseList: %v", got)
 	}
-	if got := (herdrMux{}).parseList(""); len(got) != 0 {
+	if got := (herdrMux{}).ParseList(""); len(got) != 0 {
 		t.Errorf("no server: %v", got)
 	}
 }
 
 func TestTmuxList(t *testing.T) {
-	got := (tmuxMux{}).parseList("claude 1700000000\nclaude-auth 1700000001\nbroken\n")
+	got := (tmuxMux{}).ParseList("claude 1700000000\nclaude-auth 1700000001\nbroken\n")
 	if len(got) != 2 || !strings.HasSuffix(got["claude"], " ago") {
 		t.Errorf("parseList: %v", got)
 	}
-	if got := (tmuxMux{}).running(newWorkspace("/w/app", "")); got != "tmux has-session -t =claude 2>/dev/null" {
+	if got := (tmuxMux{}).Running(newWorkspace("/w/app", "")); got != "tmux has-session -t =claude 2>/dev/null" {
 		t.Error(got)
 	}
 }
@@ -173,7 +178,7 @@ func TestTmuxList(t *testing.T) {
 func TestMuxNamed(t *testing.T) {
 	for name, want := range map[string]string{"tmux": "tmux", "herdr": "herdr"} {
 		m, err := muxNamed(name)
-		if err != nil || m.name() != want {
+		if err != nil || m.Name() != want {
 			t.Errorf("%s: %v %v", name, m, err)
 		}
 	}
@@ -212,9 +217,9 @@ func TestHerdrStartAfterServerRestart(t *testing.T) {
 	log := fakeHerdr(t)
 	boxPaths(t)
 	s := newWorkspace("/w/app", "")
-	s.shellAfter = true
+	// Not Ephemeral: a shell after the agent.
 	start := func() string {
-		out, err := exec.Command("sh", "-c", (herdrMux{}).start(s, "claude; exec bash", true)).CombinedOutput()
+		out, err := exec.Command("sh", "-c", (herdrMux{}).Start(s, "claude; exec bash", true)).CombinedOutput()
 		if err != nil {
 			t.Fatalf("%v: %s", err, out)
 		}
@@ -258,7 +263,7 @@ func TestRunsTakesItsCommandsMux(t *testing.T) {
 			t.Fatal(err)
 		}
 		var got string
-		run := tc.a.runs(func(*cobra.Command, []string) error { got = mux.name(); return nil })
+		run := tc.a.runs(func(*cobra.Command, []string) error { got = mux.Name(); return nil })
 		if err := run(c, nil); err != nil {
 			t.Fatal(err)
 		}
@@ -298,7 +303,7 @@ func TestHerdrSetupConfig(t *testing.T) {
 		}
 	}
 	got := readFile(t, cfg)
-	if !strings.HasPrefix(got, "# boxctl: no first-run screen on a box\nonboarding = false\n[theme]\nname = \"nord\"\n") || strings.Count(got, "onboarding") != 1 {
+	if !strings.HasPrefix(got, "# no first-run screen on a box\nonboarding = false\n[theme]\nname = \"nord\"\n") || strings.Count(got, "onboarding") != 1 {
 		t.Errorf("config.toml:\n%s", got)
 	}
 	if calls := readFile(t, log); strings.Count(calls, "server reload-config") != 1 {

@@ -230,7 +230,7 @@ func runClaude(cmd *cobra.Command, args []string) error {
 				}
 			},
 			func() {
-				stateErr = box.Run(ctx, claudeStateScript([]string{sess.dir}, localClaudeTheme(), apiKey), nil)
+				stateErr = box.Run(ctx, boxrun.StateScript([]string{sess.Dir}, boxrun.LocalClaudeTheme(), apiKey), nil)
 			},
 			func() { running = sessionRunning(ctx, box, sess) },
 		)
@@ -257,9 +257,9 @@ func runClaude(cmd *cobra.Command, args []string) error {
 
 	if claudeHandoff != "" {
 		if running {
-			return fmt.Errorf("a Claude session is already running there -- attach with %s and quit it, then hand off again", sess.attachHint(name))
+			return fmt.Errorf("a Claude session is already running there -- attach with %s and quit it, then hand off again", workspaceAttachHint(sess, name))
 		}
-		if err := copyTranscript(ctx, box, sess.dir, transcript, claudeHandoff); err != nil {
+		if err := copyTranscript(ctx, box, sess.Dir, transcript, claudeHandoff); err != nil {
 			return err
 		}
 		args = append([]string{"--resume", claudeHandoff}, args...)
@@ -276,7 +276,7 @@ func runClaude(cmd *cobra.Command, args []string) error {
 		if env == "" && claudeAuth == claudeAuthAuto {
 			sayNote("Log Claude in on the box with /login -- or run boxctl claude login once, and every box's Claude is logged in")
 		}
-		if err := stageClaudeEnv(ctx, box, sess, env); err != nil {
+		if err := boxrun.StageEnv(ctx, box, sess, env); err != nil {
 			return fmt.Errorf("passing Claude its credentials: %w", err)
 		}
 	}
@@ -408,9 +408,9 @@ func prepareSession(ctx context.Context, t *claudeTarget, sess workspace) error 
 			sayWarn("Your local changes since then aren't on the box: commit them and run boxctl %s push, or hand off to a fresh box with --box.", agent.name)
 		}
 	}
-	if sess.name != "" {
-		if err := box.Run(ctx, worktreeScript(dir, sess.name), nil); err != nil {
-			return fmt.Errorf("making the %s worktree on %s: %w", sess.name, name, err)
+	if sess.Name != "" {
+		if err := box.Run(ctx, boxrun.WorktreeScript(dir, sess.Name), nil); err != nil {
+			return fmt.Errorf("making the %s worktree on %s: %w", sess.Name, name, err)
 		}
 	}
 	return nil
@@ -432,7 +432,7 @@ func inParallel(fns ...func()) {
 // sessionRunning reports whether sess's agent is running on the box, in
 // its multiplexer.
 func sessionRunning(ctx context.Context, box *boxSSH, sess workspace) bool {
-	return box.Run(ctx, mux.running(sess), nil) == nil
+	return box.Run(ctx, mux.Running(sess), nil) == nil
 }
 
 // startSession starts the agent in sess with --prompt and args, unless
@@ -446,23 +446,23 @@ func startSession(ctx context.Context, t *claudeTarget, sess workspace, running 
 	// A box that outlives the run keeps its session when the agent exits;
 	// an ephemeral one ends with it (end fetches and deletes on that),
 	// unless you only detached, which keeps the box (below).
-	sess.shellAfter = !t.ephemeral
-	line := sess.commandLine(claudePrompt, args)
+	sess.Ephemeral = t.ephemeral
+	line := commandLine(sess, claudePrompt, args)
 	if claudeDetach {
 		if !running {
-			if err := t.box.Run(ctx, mux.start(sess, line, true), nil); err != nil {
+			if err := t.box.Run(ctx, mux.Start(sess, line, true), nil); err != nil {
 				return fmt.Errorf("starting %s on %s: %w", agent.title, t.name, err)
 			}
 		}
-		sayDone("%s is running on %s -- attach with: %s", agent.title, bold(t.name), sess.attachHint(t.name))
+		sayDone("%s is running on %s -- attach with: %s", agent.title, bold(t.name), workspaceAttachHint(sess, t.name))
 		return nil
 	}
-	err := attachClaude(ctx, t.box, sess, mux.start(sess, line, false))
+	err := attachClaude(ctx, t.box, sess, mux.Start(sess, line, false))
 	if errors.Is(err, errConnectionLost) {
 		// The session is still running there, so its box isn't this
 		// run's to end: an ephemeral one is kept, work and all.
 		t.ephemeral = false
-		return fmt.Errorf("lost the connection to %s, where %s is still running -- attach again with: %s", t.name, agent.title, sess.attachHint(t.name))
+		return fmt.Errorf("lost the connection to %s, where %s is still running -- attach again with: %s", t.name, agent.title, workspaceAttachHint(sess, t.name))
 	}
 	if err == nil && t.ephemeral {
 		// Detaching (Ctrl-b d in tmux, Ctrl-b q in herdr) returns here with the agent still
@@ -472,7 +472,7 @@ func startSession(ctx context.Context, t *claudeTarget, sess workspace, running 
 		defer cancel()
 		if sessionRunning(sctx, t.box, sess) {
 			t.ephemeral = false
-			sayNote("%s is still running on %s, so it's kept -- attach with: %s", agent.title, bold(t.name), sess.attachHint(t.name))
+			sayNote("%s is still running on %s, so it's kept -- attach with: %s", agent.title, bold(t.name), workspaceAttachHint(sess, t.name))
 		}
 	}
 	return err
@@ -597,14 +597,14 @@ func openClaudeBox(ctx context.Context, create, setTTL bool) (*claudeTarget, err
 // tmux session already running there, from before herdr was claude's
 // default, is attached rather than started again in herdr.
 func useBoxMux(ctx context.Context, box *boxSSH, dir, name string) error {
-	if name == "" && !muxExplicit && mux.name() != "tmux" {
+	if name == "" && !muxExplicit && mux.Name() != "tmux" {
 		t := tmuxMux{}
-		if box.Run(ctx, t.running(newWorkspace(dir, claudeWorkspace)), nil) == nil {
+		if box.Run(ctx, t.Running(newWorkspace(dir, claudeWorkspace)), nil) == nil {
 			mux = t
 		}
 		return nil
 	}
-	if name == "" || name == mux.name() {
+	if name == "" || name == mux.Name() {
 		return nil
 	}
 	other, err := muxNamed(name)
@@ -615,7 +615,7 @@ func useBoxMux(ctx context.Context, box *boxSSH, dir, name string) error {
 		mux = other
 		return nil
 	}
-	if box.Run(ctx, other.running(newWorkspace(dir, claudeWorkspace)), nil) == nil {
+	if box.Run(ctx, other.Running(newWorkspace(dir, claudeWorkspace)), nil) == nil {
 		return fmt.Errorf("%s is running in %s on %s -- attach with --mux %s, or quit it first", agent.title, name, box.Name, name)
 	}
 	return nil
@@ -703,7 +703,7 @@ func projectCheckScriptAt(marker, dir string) string {
 	return `m=` + shellQuote(marker) + `; s=copy
 if [ -s "$m" ] && [ "$(cat "$m")" != ` + d + ` ]; then s="other $(cat "$m")"
 elif [ -e ` + d + ` ]; then mkdir -p "$(dirname "$m")" && printf '%s' ` + d + ` >"$m"; s=ok; fi
-printf '%s\n' "$s"; cat ` + shellQuote(muxMarker) + ` 2>/dev/null || true`
+printf '%s\n' "$s"; cat ` + shellQuote(boxrun.MuxMarker) + ` 2>/dev/null || true`
 }
 
 // markProject records dir as the box's project, and lets boxctl claude

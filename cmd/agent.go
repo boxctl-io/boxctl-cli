@@ -3,6 +3,8 @@ package cmd
 import (
 	"strings"
 
+	boxrun "github.com/cdalar/onctl/pkg/run"
+
 	"github.com/spf13/cobra"
 )
 
@@ -30,6 +32,17 @@ var claudeAgent = &boxAgent{
 	name: "claude", title: "Claude", product: "Claude Code",
 	bin: "claude", binDir: ".local/bin", install: claudeInstall,
 	mux: "herdr",
+}
+
+// runAgent is a as onctl's pkg/run takes an agent. Claude picks its last
+// conversation back up with --continue.
+func (a *boxAgent) runAgent() *boxrun.Agent {
+	r := &boxrun.Agent{Name: a.name, Title: a.title, Product: a.product, Bin: a.bin, BinDir: a.binDir,
+		Install: a.install, PromptFlag: a.promptFlag, Mux: a.mux}
+	if a.name == "claude" {
+		r.Continue = "--continue"
+	}
+	return r
 }
 
 // agent is the one the running command is for.
@@ -72,7 +85,7 @@ func (a *boxAgent) setupScript() string {
 ` + path + `
 # A shell you open on the box (a herdr or tmux pane, boxctl ssh) finds the agent too.
 grep -qsF ` + shellQuote(path) + ` "$HOME/.bashrc" || printf '%s\n' ` + shellQuote(path) + ` >>"$HOME/.bashrc"
-` + mux.setup() + `
+` + mux.Setup() + `
 command -v ` + a.bin + ` >/dev/null || { echo "Installing ` + a.product + `..." >&2; ` + a.install + ` >&2; }`
 }
 

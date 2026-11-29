@@ -121,7 +121,7 @@ func TestGoalRunnerCarriesModel(t *testing.T) {
 func TestSessionCommandCarriesModel(t *testing.T) {
 	c := modelChoice{model: "sonnet", effort: "high"}
 	s := newWorkspace("/root/p", "")
-	line := s.commandLine("hi", append(c.args(), "--verbose"))
+	line := commandLine(s, "hi", append(c.args(), "--verbose"))
 	if !strings.Contains(line, `claude '--model' 'sonnet' '--effort' 'high' '--verbose' 'hi'`) {
 		t.Errorf("command line = %s", line)
 	}

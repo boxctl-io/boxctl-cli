@@ -16,6 +16,8 @@ import (
 	"github.com/boxctl-io/boxctl-cli/internal/backlog"
 	"github.com/boxctl-io/boxctl-cli/internal/client"
 	"github.com/spf13/cobra"
+
+	boxrun "github.com/cdalar/onctl/pkg/run"
 )
 
 // boxctl claude --repo owner/name [--task "..."]: no local copy. A new box,
@@ -469,7 +471,7 @@ func runRepo(cmd *cobra.Command, args []string) error {
 	if !created {
 		relabelModel(ctx, name)
 	}
-	sess := workspace{dir: workDir, session: agent.name}
+	sess := workspace{Dir: workDir, Session: agent.name}
 	// An attended run's box goes when it ends, once its work is on GitHub
 	// (repoWorkPushed); an unattended run's stays until the server pauses it. Until
 	// Claude is running, though, a box this run made holds nothing of
@@ -517,12 +519,12 @@ func runRepo(cmd *cobra.Command, args []string) error {
 	if err := box.Run(ctx, agent.setupScript(), nil); err != nil {
 		return fmt.Errorf("installing Claude Code on %s: %w", name, err)
 	}
-	if err := box.Run(ctx, claudeStateScript(append([]string{workDir}, dirs...), localClaudeTheme(), apiKey), nil); err != nil {
+	if err := box.Run(ctx, boxrun.StateScript(append([]string{workDir}, dirs...), boxrun.LocalClaudeTheme(), apiKey), nil); err != nil {
 		fmt.Fprintf(os.Stderr, "warning: couldn't skip Claude's first-run setup on %s: %v\n", name, err)
 	}
 
 	if goal == "" {
-		if err := stageClaudeEnv(ctx, box, sess, env); err != nil {
+		if err := boxrun.StageEnv(ctx, box, sess, env); err != nil {
 			return fmt.Errorf("passing Claude its credentials: %w", err)
 		}
 		if t.ephemeral {
@@ -534,9 +536,9 @@ func runRepo(cmd *cobra.Command, args []string) error {
 		return startSession(ctx, t, sess, false, args)
 	}
 
-	sess.session = agent.name + "-goal-" + id
-	g := goalRun{dir: workDir, repoDirs: dirs, branch: branch, goalDir: boxGoalsDir + "/" + id, envFile: sess.envFile(), args: args}
-	if err := stageClaudeEnv(ctx, box, sess, env); err != nil {
+	sess.Session = agent.name + "-goal-" + id
+	g := goalRun{dir: workDir, repoDirs: dirs, branch: branch, goalDir: boxGoalsDir + "/" + id, envFile: sess.EnvFile(), args: args}
+	if err := boxrun.StageEnv(ctx, box, sess, env); err != nil {
 		return fmt.Errorf("passing Claude its credentials: %w", err)
 	}
 	prompt := goalPrompt(goal, repos, dirs, branch)
@@ -549,7 +551,7 @@ func runRepo(cmd *cobra.Command, args []string) error {
 	if err := box.Run(ctx, "cat >"+shellQuote(g.goalDir+"/run.sh")+" && ln -sfn "+shellQuote(g.goalDir)+" "+boxGoalsDir+"/latest", strings.NewReader(g.runnerScript())); err != nil {
 		return fmt.Errorf("writing the runner on %s: %w", name, err)
 	}
-	if err := box.Run(ctx, mux.start(sess, "sh "+shellQuote(g.goalDir+"/run.sh"), true), nil); err != nil {
+	if err := box.Run(ctx, mux.Start(sess, "sh "+shellQuote(g.goalDir+"/run.sh"), true), nil); err != nil {
 		return fmt.Errorf("starting Claude on %s: %w", name, err)
 	}
 	started = true
