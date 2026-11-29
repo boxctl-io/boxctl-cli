@@ -70,36 +70,26 @@ func init() {
 }
 
 func claudeFetch(ctx context.Context) error {
-	t, err := openClaudeGit(ctx)
+	s, err := openClaudeGit(ctx)
 	if err != nil {
 		return err
 	}
-	defer t.box.Close()
-	return fetchBox(ctx, t)
-}
-
-// fetchBox fetches the box's branches and its worktrees' uncommitted
-// work as box/*.
-func fetchBox(ctx context.Context, t *claudeGitTarget) error {
-	return boxrun.Fetch(ctx, t.box, t.dir, os.Stderr)
+	defer s.Box.Close()
+	return boxrun.Fetch(ctx, s.Box, s.Dir, os.Stderr)
 }
 
 func claudePush(ctx context.Context, refspecs []string) error {
-	t, err := openClaudeGit(ctx)
+	s, err := openClaudeGit(ctx)
 	if err != nil {
 		return err
 	}
-	defer t.box.Close()
-	return boxrun.Push(ctx, t.box, t.dir, refspecs, os.Stderr)
+	defer s.Box.Close()
+	return boxrun.Push(ctx, s.Box, s.Dir, refspecs, os.Stderr)
 }
 
-// claudeGitTarget is a claudeTarget whose project is a git repository on
-// both sides, with the box set up as its box remote.
-type claudeGitTarget struct {
-	*claudeTarget
-}
-
-func openClaudeGit(ctx context.Context) (*claudeGitTarget, error) {
+// openClaudeGit is the project's box for fetch and push: the project a
+// git repository on both sides, with the box set up as its box remote.
+func openClaudeGit(ctx context.Context) (*boxrun.Session, error) {
 	dir, err := projectDir()
 	if err != nil {
 		return nil, err
@@ -107,18 +97,17 @@ func openClaudeGit(ctx context.Context) (*claudeGitTarget, error) {
 	if err := exec.CommandContext(ctx, "git", "-C", dir, "rev-parse", "--git-dir").Run(); err != nil {
 		return nil, fmt.Errorf("%s isn't a git repository", dir)
 	}
-	t, err := openClaudeBox(ctx, false, false)
+	s, err := openBox(ctx)
 	if err != nil {
 		return nil, err
 	}
-	if t.needsCopy {
-		t.box.Close()
-		return nil, fmt.Errorf("%s doesn't have %s yet -- run boxctl %s first", t.name, t.dir, agent.name)
+	if s.NeedsCopy {
+		s.Box.Close()
+		return nil, fmt.Errorf("%s doesn't have %s yet -- run boxctl %s first", s.Name, s.Dir, agent.name)
 	}
-	g := &claudeGitTarget{t}
-	if err := boxrun.EnsureRemote(ctx, t.box, t.dir); err != nil {
-		t.box.Close()
+	if err := boxrun.EnsureRemote(ctx, s.Box, s.Dir); err != nil {
+		s.Box.Close()
 		return nil, err
 	}
-	return g, nil
+	return s, nil
 }

@@ -3,12 +3,9 @@ package cmd
 import (
 	"context"
 	"fmt"
-	"os/exec"
 	"path/filepath"
 	"strings"
 	"time"
-
-	boxrun "github.com/cdalar/onctl/pkg/run"
 )
 
 // An ephemeral run -- boxctl claude without --keep, --box,
@@ -31,28 +28,6 @@ func ephemeralRun() bool {
 // boxName).
 func ephemeralBoxName(ctx context.Context, dir string) (boxName, error) {
 	return newBoxName(ctx, filepath.Base(dir), claudePrompt)
-}
-
-// saveBoxWork fetches the box's branches and uncommitted work as box/*,
-// if the project is a git repository that made it onto the box. It
-// reports whether the box can go: not when there was work to fetch and
-// fetching it failed.
-func saveBoxWork(ctx context.Context, t *claudeTarget) bool {
-	if t.needsCopy || exec.CommandContext(ctx, "git", "-C", t.dir, "rev-parse", "--git-dir").Run() != nil {
-		return true
-	}
-	g := &claudeGitTarget{t}
-	sp := startSpinner("Fetching " + bold(t.name) + "'s work")
-	err := boxrun.EnsureRemote(ctx, g.box, g.dir)
-	if err == nil {
-		err = fetchBox(ctx, g)
-	}
-	if err != nil {
-		sp.fail(fmt.Sprintf("Couldn't fetch %s's work (%v), so it's kept: get it with boxctl %s fetch --box %s, then boxctl rm %s.", t.name, err, agent.name, t.name, t.name))
-		return false
-	}
-	sp.end("")
-	return true
 }
 
 // repoWorkPushed reports whether a --repo run's box can go: Claude has
@@ -107,11 +82,7 @@ func (t *claudeTarget) end() {
 	discard := false
 	if t.ephemeral {
 		ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
-		if t.repoDirs != nil {
-			discard = repoWorkPushed(ctx, t)
-		} else {
-			discard = saveBoxWork(ctx, t)
-		}
+		discard = repoWorkPushed(ctx, t)
 		cancel()
 	}
 	t.box.Close()

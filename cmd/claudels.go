@@ -149,38 +149,38 @@ func runRow(vm client.VM) (status, updated, branch, pr string) {
 // listBoxSessions writes a row per worktree on the project's (running)
 // box.
 func listBoxSessions(ctx context.Context, tw *tabwriter.Writer, dir string) (int, error) {
-	t, err := openClaudeBox(ctx, false, false)
+	s, err := openBox(ctx)
 	if err != nil {
 		return 0, err
 	}
-	defer t.box.Close()
-	if t.needsCopy {
+	defer s.Box.Close()
+	if s.NeedsCopy {
 		return 0, nil
 	}
-	out, err := t.box.Output(ctx, "git -C "+shellQuote(dir)+" worktree list --porcelain 2>/dev/null; echo '--sessions--'; "+mux.List())
+	out, err := s.Box.Output(ctx, "git -C "+shellQuote(dir)+" worktree list --porcelain 2>/dev/null; echo '--sessions--'; "+s.Mux.List())
 	if err != nil {
 		return 0, err
 	}
 	porcelain, sessions, _ := strings.Cut(string(out), "--sessions--")
 	branches := worktreeBranches(porcelain)
-	activity := mux.ParseList(sessions)
+	activity := s.Mux.ParseList(sessions)
 	worktrees := boxrun.ParseWorktrees(porcelain, dir)
 	sort.SliceStable(worktrees, func(i, j int) bool { return worktrees[i].Name < worktrees[j].Name })
 	for _, w := range worktrees {
-		s := newWorkspace(dir, w.Name)
+		ws := newWorkspace(dir, w.Name)
 		name := w.Name
 		if name == "" {
 			name = "(main)"
 		}
 		state, active := "stopped", "-"
-		if a, ok := activity[s.Session]; ok {
+		if a, ok := activity[ws.Session]; ok {
 			state, active = "running", a
 		}
 		branch := branches[w.Dir]
 		if branch == "" {
 			branch = "-"
 		}
-		_, _ = fmt.Fprintf(tw, "%s\t%s\t%s\t%s\t%s\n", name, branch, state, active, t.name)
+		_, _ = fmt.Fprintf(tw, "%s\t%s\t%s\t%s\t%s\n", name, branch, state, active, s.Name)
 	}
 	return len(worktrees), nil
 }

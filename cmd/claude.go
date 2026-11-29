@@ -7,7 +7,6 @@ import (
 	"os"
 	"os/exec"
 	"os/signal"
-	"path"
 	"path/filepath"
 	"regexp"
 	"strings"
@@ -412,12 +411,8 @@ func attachClaude(ctx context.Context, box *boxSSH, sess workspace, command stri
 type claudeTarget struct {
 	dir, name string
 	box       *boxSSH
-	// needsCopy: the project isn't on the box yet.
-	needsCopy bool
 	// ephemeral: the box is this run's, deleted by end.
 	ephemeral bool
-	// created: this run created the box (with newBoxLabels).
-	created bool
 	// repoDirs, for a --repo run: the clones end checks are on GitHub
 	// (repoWorkPushed) instead of fetching them here; sess is the
 	// session that keeps the box while it runs.
@@ -425,77 +420,20 @@ type claudeTarget struct {
 	sess     workspace
 }
 
-// openClaudeBox resolves the project and its box (--box, or
-// <agent>-<dir>), makes sure it's running and reachable with boxctl's
-// key, and checks it holds this project and no other. create says
-// whether a missing box is created (boxctl claude) or an error (fetch,
-// push); setTTL applies --idle-ttl to a box that already exists.
-func openClaudeBox(ctx context.Context, create, setTTL bool) (*claudeTarget, error) {
+// openBox is the project's box as fetch, push and ls reach it: one
+// that's there (none is created), running and reachable with boxctl's
+// key, holding this project and no other -- or, named with --box, a
+// --repo box's own -- with the multiplexer its sessions run in.
+func openBox(ctx context.Context) (*boxrun.Session, error) {
 	dir, err := projectDir()
 	if err != nil {
 		return nil, err
 	}
-	name := claudeBox
-	if name == "" {
-		name = claudeBoxName(dir)
-	}
-	if create && newBoxLabels == nil {
-		newBoxLabels = sessionLabels("box", dir, "")
-	}
-	box, created, err := connectClaudeBox(ctx, name, dir, create, setTTL)
-	if err != nil {
-		return nil, err
-	}
-	needsCopy, other, boxMux, err := checkProject(ctx, box, dir)
-	switch {
-	case err != nil:
-		box.Close()
-		return nil, err
-	case other != "" && claudeBox != "" && claudeProject == "" && boxOnlyProject(other):
-		// A --repo box: its clone exists only on the box, so there's no
-		// local directory to run from. --box alone means that one.
-		dir = other
-	case other != "":
-		box.Close()
-		return nil, fmt.Errorf("%s holds %s, not %s -- run boxctl %s from there, or pick another box with --box", box.Name, other, dir, agent.name)
-	}
-	if err := useBoxMux(ctx, box, dir, boxMux); err != nil {
-		box.Close()
-		return nil, err
-	}
-	return &claudeTarget{dir: dir, name: name, box: box, needsCopy: needsCopy, created: created}, nil
-}
-
-// useBoxMux makes the box's multiplexer -- the one its sessions were
-// started in, recorded on it by mux.start -- the run's, unless --mux was
-// given: then a session running in the other one is refused, rather than
-// started again beside it. A box with no record (nothing started yet, or
-// from before the record) takes --mux or its default -- except that a
-// tmux session already running there, from before herdr was claude's
-// default, is attached rather than started again in herdr.
-func useBoxMux(ctx context.Context, box *boxSSH, dir, name string) error {
-	if name == "" && !muxExplicit && mux.Name() != "tmux" {
-		t := tmuxMux{}
-		if box.Run(ctx, t.Running(newWorkspace(dir, claudeWorkspace)), nil) == nil {
-			mux = t
-		}
-		return nil
-	}
-	if name == "" || name == mux.Name() {
-		return nil
-	}
-	other, err := muxNamed(name)
-	if err != nil {
-		return nil // a newer boxctl's: nothing this one can do with it
-	}
-	if !muxExplicit {
-		mux = other
-		return nil
-	}
-	if box.Run(ctx, other.Running(newWorkspace(dir, claudeWorkspace)), nil) == nil {
-		return fmt.Errorf("%s is running in %s on %s -- attach with --mux %s, or quit it first", agent.title, name, box.Name, name)
-	}
-	return nil
+	return boxrun.Open(ctx, &claudeBoxes{c: newClient(), dir: dir}, boxrun.Options{
+		Dir: dir, DirSet: claudeProject != "", Box: claudeBox, Workspace: claudeWorkspace,
+		Agent: agent.runAgent(), Mux: mux, MuxSet: muxExplicit,
+		Command: "boxctl " + agent.name, Destroy: "boxctl rm", Progress: &progressLines{},
+	})
 }
 
 // connectClaudeBox makes sure the box name is running (created first when
@@ -513,25 +451,6 @@ func connectClaudeBox(ctx context.Context, name, dir string, create, setTTL bool
 		return nil, created, fmt.Errorf("can't ssh into %s: %w", name, err)
 	}
 	return box, created, nil
-}
-
-// checkProject reports whether dir still has to be copied to the box, or
-// the other project the box holds instead, and the multiplexer the box's
-// sessions run in ("" if none has started): pkg/run's check, with the
-// other project as a value.
-func checkProject(ctx context.Context, box *boxSSH, dir string) (needsCopy bool, other, boxMux string, err error) {
-	needsCopy, boxMux, err = boxrun.CheckProject(ctx, box, dir)
-	var op *boxrun.OtherProjectError
-	if errors.As(err, &op) {
-		return false, op.Project, boxMux, nil
-	}
-	return needsCopy, "", boxMux, err
-}
-
-// boxOnlyProject reports whether dir is where --repo clones on a box
-// (repoDirs): /root/<name> or the workspace, a path no project here has.
-func boxOnlyProject(dir string) bool {
-	return path.Dir(dir) == "/root" || dir == boxWorkspace
 }
 
 // projectDir is the git repository's top level, or the directory itself
