@@ -11,7 +11,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/boxctl-io/boxctl-cli/internal/client"
+	client "github.com/cdalar/onctl/pkg/boxesapi"
 )
 
 // fakeLoginServer is boxctl-vms's two public login routes

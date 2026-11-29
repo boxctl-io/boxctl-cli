@@ -17,8 +17,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/boxctl-io/boxctl-cli/internal/client"
 	"github.com/boxctl-io/boxctl-cli/internal/config"
+	client "github.com/cdalar/onctl/pkg/boxesapi"
 )
 
 // fakeBoxAPI serves POST /api/vms/<name>/exec by running the command

@@ -15,7 +15,7 @@ import (
 	"time"
 
 	"github.com/boxctl-io/boxctl-cli/internal/backlog"
-	"github.com/boxctl-io/boxctl-cli/internal/client"
+	client "github.com/cdalar/onctl/pkg/boxesapi"
 	tea "github.com/charmbracelet/bubbletea"
 	"github.com/charmbracelet/lipgloss"
 )

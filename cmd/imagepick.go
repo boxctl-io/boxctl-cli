@@ -12,7 +12,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/boxctl-io/boxctl-cli/internal/client"
+	client "github.com/cdalar/onctl/pkg/boxesapi"
 )
 
 // A box made for an agent run, with no --image given, boots the image that

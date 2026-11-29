@@ -6,7 +6,7 @@ import (
 	"regexp"
 	"strings"
 
-	"github.com/boxctl-io/boxctl-cli/internal/client"
+	client "github.com/cdalar/onctl/pkg/boxesapi"
 )
 
 // What ls says about a box's project, and which boxes are a project's

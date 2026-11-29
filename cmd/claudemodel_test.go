@@ -14,8 +14,8 @@ import (
 	"sync"
 	"testing"
 
-	"github.com/boxctl-io/boxctl-cli/internal/client"
 	"github.com/boxctl-io/boxctl-cli/internal/config"
+	client "github.com/cdalar/onctl/pkg/boxesapi"
 )
 
 // setModelFlags sets --model/--effort for a test, and resets them after.

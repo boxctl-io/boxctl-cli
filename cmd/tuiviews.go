@@ -7,7 +7,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/boxctl-io/boxctl-cli/internal/client"
+	client "github.com/cdalar/onctl/pkg/boxesapi"
 )
 
 // The tui's resource views, k9s-style: each is a table over one of the

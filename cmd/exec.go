@@ -9,7 +9,7 @@ import (
 	"os"
 	"time"
 
-	"github.com/boxctl-io/boxctl-cli/internal/client"
+	client "github.com/cdalar/onctl/pkg/boxesapi"
 	"github.com/spf13/cobra"
 )
 

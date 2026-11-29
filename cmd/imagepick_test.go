@@ -10,7 +10,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/boxctl-io/boxctl-cli/internal/client"
+	client "github.com/cdalar/onctl/pkg/boxesapi"
 )
 
 func TestDetectStack(t *testing.T) {

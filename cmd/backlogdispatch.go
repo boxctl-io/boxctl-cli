@@ -17,7 +17,7 @@ import (
 	"time"
 
 	"github.com/boxctl-io/boxctl-cli/internal/backlog"
-	"github.com/boxctl-io/boxctl-cli/internal/client"
+	client "github.com/cdalar/onctl/pkg/boxesapi"
 )
 
 // The backlog's loop: what a pass observes and what it does about it. The
