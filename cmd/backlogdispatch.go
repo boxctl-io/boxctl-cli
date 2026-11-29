@@ -75,7 +75,7 @@ type backlogEvent struct {
 
 // pass observes, decides and acts once. It returns what it did.
 func (r *backlogRunner) pass(ctx context.Context) ([]backlogEvent, error) {
-	q, err := backlog.Load(r.path)
+	q, err := loadBacklog()
 	if err != nil {
 		return nil, err
 	}
@@ -119,7 +119,7 @@ func (r *backlogRunner) pass(ctx context.Context) ([]backlogEvent, error) {
 	wg.Wait()
 
 	var acts []backlog.Action
-	err = backlog.Update(r.path, func(q *backlog.Backlog) error {
+	err = updateBacklog(func(q *backlog.Backlog) error {
 		if holder, ok := q.Claim(r.owner, now); !ok {
 			return errLoopHeld{holder}
 		}
@@ -275,7 +275,7 @@ func (r *backlogRunner) launch(a backlog.Action) {
 	go func() {
 		defer r.wg.Done()
 		out, err := launchCommand(r.exe, backlogLaunchArgs(a), backlogLogPath(r.path, a.Box))
-		_ = backlog.Update(r.path, func(q *backlog.Backlog) error {
+		_ = updateBacklog(func(q *backlog.Backlog) error {
 			it := q.Item(a.Item)
 			if it == nil {
 				return nil

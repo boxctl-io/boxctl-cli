@@ -294,8 +294,6 @@ func mustBacklogPath() string {
 	return p
 }
 
-func loadBacklog() (*backlog.Backlog, error) { return backlog.Load(mustBacklogPath()) }
-
 func backlogID(s string) (int, error) {
 	id, err := strconv.Atoi(strings.TrimPrefix(s, "#"))
 	if err != nil || id < 1 {
@@ -305,8 +303,11 @@ func backlogID(s string) (int, error) {
 }
 
 func addBacklogItem(repo, goal, model, harness string, priority int) (*backlog.Item, error) {
+	if err := checkBacklogRepo(repo); err != nil {
+		return nil, err
+	}
 	var it *backlog.Item
-	err := backlog.Update(mustBacklogPath(), func(q *backlog.Backlog) error {
+	err := updateBacklog(func(q *backlog.Backlog) error {
 		it = q.Add(repo, goal, model, priority, time.Now())
 		it.Harness = harness
 		return nil
@@ -319,7 +320,7 @@ func addBacklogItem(repo, goal, model, harness string, priority int) (*backlog.I
 // returns them all: `backlog limit` and :backlog's L.
 func setBacklogLimits(global, perRepo *int) (backlog.Limits, error) {
 	var l backlog.Limits
-	err := backlog.Update(mustBacklogPath(), func(q *backlog.Backlog) error {
+	err := updateBacklog(func(q *backlog.Backlog) error {
 		if global != nil {
 			q.Limits.Global = *global
 		}
@@ -336,7 +337,7 @@ func setBacklogLimits(global, perRepo *int) (backlog.Limits, error) {
 }
 
 func changeBacklogItem(id int, fn func(it *backlog.Item) error) error {
-	return backlog.Update(mustBacklogPath(), func(q *backlog.Backlog) error {
+	return updateBacklog(func(q *backlog.Backlog) error {
 		it := q.Item(id)
 		if it == nil {
 			return fmt.Errorf("no backlog item #%d", id)
