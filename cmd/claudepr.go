@@ -101,12 +101,3 @@ func checkPRFlags(pr int, repos []string, issue int) error {
 	}
 	return nil
 }
-
-// prGoalPrompt is goalPrompt for a --pr run: the same goal, ending in a
-// push to the pull request's branch rather than a new pull request.
-func prGoalPrompt(goal, repo string, n int, branch string) string {
-	return goal + `
-
----
-You're running unattended on a box, in a clone of ` + repo + ` on the branch ` + branch + ` of its open pull request #` + strconv.Itoa(n) + ` (see it with gh pr view ` + strconv.Itoa(n) + `; every other branch is fetched too, as origin/<name>). Nobody can answer questions, so make reasonable decisions and say what you assumed. Work on this branch: commit, then push it with a plain git push -- never force-push, never rebase what's already pushed, and don't open a new pull request. If you merge another branch in to resolve a conflict, merge (git merge origin/<branch>), don't rebase. When you're done, add a comment to the pull request (gh pr comment ` + strconv.Itoa(n) + `) saying what you changed and anything you assumed. If you can't get anywhere, push nothing: say why in your final answer.`
-}

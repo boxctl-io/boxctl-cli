@@ -2,10 +2,7 @@ package cmd
 
 import (
 	"context"
-	"errors"
 	"fmt"
-	"os"
-	"path/filepath"
 	"slices"
 	"strings"
 	"sync"
@@ -20,41 +17,10 @@ import (
 // repositories named (onctl's docs/plans/agent-layer.md). They're listed,
 // one per line, in backlog.json.repos.
 
-func backlogReposPath() string { return mustBacklogPath() + ".repos" }
-
-func loadBacklogRepos() ([]string, error) {
-	data, err := os.ReadFile(backlogReposPath())
-	if errors.Is(err, os.ErrNotExist) {
-		return nil, nil
-	}
-	if err != nil {
-		return nil, err
-	}
-	var repos []string
-	for _, l := range strings.Split(string(data), "\n") {
-		if l = strings.TrimSpace(l); l != "" {
-			repos = append(repos, l)
-		}
-	}
-	return repos, nil
-}
-
-func saveBacklogRepos(repos []string) error {
-	if err := os.MkdirAll(filepath.Dir(backlogReposPath()), 0o700); err != nil {
-		return err
-	}
-	data := strings.Join(repos, "\n")
-	if data != "" {
-		data += "\n"
-	}
-	return os.WriteFile(backlogReposPath(), []byte(data), 0o600)
-}
-
 var (
-	storeMu   sync.Mutex
-	issueRepo string               // the repos the store below is for
-	issues    *backlog.Issues      // found once: Me is a call to GitHub
-	newTasks  = githubBacklogTasks // a variable so tests can stand in for GitHub
+	localMu  sync.Mutex
+	local    *backlog.Local
+	newTasks = githubBacklogTasks // a variable so tests can stand in for GitHub
 )
 
 func githubBacklogTasks(ctx context.Context) (forge.Tasks, error) {
@@ -65,64 +31,29 @@ func githubBacklogTasks(ctx context.Context) (forge.Tasks, error) {
 	return forge.NewGitHub("github.com", token), nil
 }
 
-// backlogStore is where the backlog is: the file, or the issues of the
-// repositories `backlog repos` names.
-func backlogStore(ctx context.Context) (backlog.Store, error) {
-	repos, err := loadBacklogRepos()
-	if err != nil {
-		return nil, err
+// backlogLocal is this machine's backlog: pkg/backlog's Local, kept so
+// the issues' store (and who you are on GitHub) is found once.
+func backlogLocal() *backlog.Local {
+	localMu.Lock()
+	defer localMu.Unlock()
+	if p := mustBacklogPath(); local == nil || local.Path != p {
+		local = &backlog.Local{Path: p, Command: "boxctl", Tasks: func(ctx context.Context) (forge.Tasks, error) { return newTasks(ctx) }}
 	}
-	if len(repos) == 0 {
-		return backlog.File(mustBacklogPath()), nil
-	}
-	storeMu.Lock()
-	defer storeMu.Unlock()
-	key := strings.Join(repos, ",")
-	if issues != nil && issueRepo == key {
-		return issues, nil
-	}
-	tasks, err := newTasks(ctx)
-	if err != nil {
-		return nil, err
-	}
-	me, err := tasks.Me(ctx)
-	if err != nil {
-		return nil, fmt.Errorf("asking GitHub who you are: %w", err)
-	}
-	issues, issueRepo = &backlog.Issues{Tasks: tasks, Repos: repos, Path: mustBacklogPath(), Me: me}, key
-	return issues, nil
-}
-
-// checkBacklogRepo refuses an item for a repository whose issues aren't
-// the backlog: its issue would be opened and then never read.
-func checkBacklogRepo(repo string) error {
-	repos, err := loadBacklogRepos()
-	if err != nil || len(repos) == 0 || slices.Contains(repos, repo) {
-		return err
-	}
-	return fmt.Errorf("the backlog is the issues of %s, not %s: boxctl backlog repos add %s first", strings.Join(repos, ", "), repo, repo)
+	return local
 }
 
 // loadBacklog is the backlog, wherever it's kept.
 func loadBacklog() (*backlog.Backlog, error) {
 	ctx, cancel := backlogCtx()
 	defer cancel()
-	s, err := backlogStore(ctx)
-	if err != nil {
-		return nil, err
-	}
-	return s.Load(ctx)
+	return backlogLocal().Load(ctx)
 }
 
 // updateBacklog is backlog.Update wherever it's kept.
 func updateBacklog(fn func(q *backlog.Backlog) error) error {
 	ctx, cancel := backlogCtx()
 	defer cancel()
-	s, err := backlogStore(ctx)
-	if err != nil {
-		return err
-	}
-	return s.Update(ctx, fn)
+	return backlogLocal().Update(ctx, fn)
 }
 
 var backlogReposCmd = &cobra.Command{
@@ -142,7 +73,8 @@ open ones of these repositories to issues.
   boxctl backlog repos rm acme/web`,
 	Args: cobra.ArbitraryArgs,
 	RunE: func(cmd *cobra.Command, args []string) error {
-		repos, err := loadBacklogRepos()
+		l := backlogLocal()
+		repos, err := l.Repos()
 		if err != nil {
 			return err
 		}
@@ -166,7 +98,7 @@ open ones of these repositories to issues.
 					repos = slices.DeleteFunc(repos, func(x string) bool { return x == r })
 				}
 			}
-			if err := saveBacklogRepos(repos); err != nil {
+			if err := l.SetRepos(repos); err != nil {
 				return err
 			}
 		}
@@ -193,15 +125,8 @@ is then cancelled, with the issue it moved to.`,
 	RunE: func(cmd *cobra.Command, args []string) error {
 		ctx, cancel := backlogCtx()
 		defer cancel()
-		s, err := backlogStore(ctx)
-		if err != nil {
-			return err
-		}
-		is, ok := s.(*backlog.Issues)
-		if !ok {
-			return errors.New("the backlog is in backlog.json: name its repositories first (boxctl backlog repos add owner/name)")
-		}
-		opened, err := is.Import(ctx)
+		l := backlogLocal()
+		opened, err := l.Import(ctx)
 		for _, o := range opened {
 			fmt.Println("Opened " + o)
 		}
@@ -209,7 +134,8 @@ is then cancelled, with the issue it moved to.`,
 			return err
 		}
 		if len(opened) == 0 {
-			fmt.Println("Nothing to move: backlog.json has no open items of " + strings.Join(is.Repos, ", ") + ".")
+			repos, _ := l.Repos()
+			fmt.Println("Nothing to move: backlog.json has no open items of " + strings.Join(repos, ", ") + ".")
 		}
 		return nil
 	},

@@ -91,14 +91,14 @@ func stubIssues(t *testing.T) *issueForge {
 	f := &issueForge{issues: map[string][]*forge.Issue{}, closed: map[string]bool{}}
 	old := newTasks
 	newTasks = func(context.Context) (forge.Tasks, error) { return f, nil }
-	storeMu.Lock()
-	issues = nil
-	storeMu.Unlock()
+	localMu.Lock()
+	local = nil
+	localMu.Unlock()
 	t.Cleanup(func() {
 		newTasks = old
-		storeMu.Lock()
-		issues = nil
-		storeMu.Unlock()
+		localMu.Lock()
+		local = nil
+		localMu.Unlock()
 	})
 	return f
 }
@@ -137,10 +137,10 @@ func TestBacklogOnIssues(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := r.pass(context.Background()); err != nil {
+	if _, err := r.Pass(context.Background()); err != nil {
 		t.Fatal(err)
 	}
-	r.wg.Wait()
+	waitLaunches(r)
 	q, err := loadBacklog()
 	if err != nil {
 		t.Fatal(err)

@@ -1,6 +1,7 @@
 package cmd
 
 import (
+	boxrun "github.com/cdalar/onctl/pkg/run"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -34,7 +35,7 @@ func TestLogsFollowStops(t *testing.T) {
 	}
 	write(t, filepath.Join(latest, "status.json"), `{"status":"running"}`)
 	write(t, filepath.Join(latest, "claude.log"), "line one\n")
-	script := strings.ReplaceAll(logsScript(true), boxGoalsDir, d)
+	script := strings.ReplaceAll(logsScript(true), boxrun.TasksDir, d)
 	c := exec.Command("sh", "-c", script)
 	go func() {
 		time.Sleep(time.Second)

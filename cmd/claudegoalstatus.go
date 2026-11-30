@@ -7,7 +7,7 @@ import (
 )
 
 // How a --task run went, as the box's runner records it
-// (<goalDir>/status.json, written by goalRun.runnerScript), which the
+// (<goalDir>/status.json, written by onctl's run.TaskRunner), which the
 // box also reports to the server over vsock (boxctl-status): `claude ls`
 // and `boxctl ls` read that, a box's run_status, and never the file.
 // Neither pauses or deletes a box: the server pauses a finished goal's
