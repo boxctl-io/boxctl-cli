@@ -38,7 +38,7 @@ var runsView = &tableView{
 func (m *tuiModel) runRows() []backlogRun {
 	var boxes map[string]backlog.Box
 	if m.loaded["boxes"] {
-		boxes = backlogBoxes(m.vms)
+		boxes = backlog.BoxesOf(m.vms)
 	}
 	return backlogRuns(m.backlog, boxes, m.top().item)
 }
@@ -139,7 +139,7 @@ func noRunBox(r backlogRun) string {
 // box deleted. A failed delete leaves the box to the next pass.
 func (m tuiModel) askKill(r backlogRun) (tea.Model, tea.Cmd) {
 	id, box, kind := r.it.ID, r.run.Box, r.run.Kind
-	seen := backlogBoxes(m.vms)[box]
+	seen := backlog.BoxesOf(m.vms)[box]
 	body := []string{
 		"Its box is deleted, with whatever is on it.",
 		fmt.Sprintf("#%d then waits for you: nothing more runs for it until r (retry) in :backlog.", id),

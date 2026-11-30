@@ -131,17 +131,17 @@ same while it's open; only one of them runs the passes at a time.`,
 		if err != nil {
 			return err
 		}
-		defer r.release()
+		defer r.Release()
 		for {
-			events, err := r.pass(ctx)
+			events, err := r.Pass(ctx)
 			for _, e := range events {
 				prefix := ""
-				if e.err {
+				if e.Err {
 					prefix = "warning: "
 				}
-				fmt.Fprintf(os.Stderr, "%s %s%s\n", time.Now().Format("15:04:05"), prefix, e.text)
+				fmt.Fprintf(os.Stderr, "%s %s%s\n", time.Now().Format("15:04:05"), prefix, e.Text)
 			}
-			var held errLoopHeld
+			var held backlog.ErrLoopHeld
 			if errors.As(err, &held) {
 				return err
 			}
@@ -152,7 +152,7 @@ same while it's open; only one of them runs the passes at a time.`,
 			case <-ctx.Done():
 				fmt.Fprintln(os.Stderr, "Stopping; runs already on boxes carry on.")
 				return nil
-			case <-time.After(backlogPassEvery):
+			case <-time.After(backlog.PassEvery):
 			}
 		}
 	},
@@ -303,96 +303,44 @@ func backlogID(s string) (int, error) {
 }
 
 func addBacklogItem(repo, goal, model, harness string, priority int) (*backlog.Item, error) {
-	if err := checkBacklogRepo(repo); err != nil {
-		return nil, err
-	}
-	var it *backlog.Item
-	err := updateBacklog(func(q *backlog.Backlog) error {
-		it = q.Add(repo, goal, model, priority, time.Now())
-		it.Harness = harness
-		return nil
-	})
-	return it, err
+	ctx, cancel := backlogCtx()
+	defer cancel()
+	return backlogLocal().Add(ctx, repo, goal, model, harness, priority)
 }
 
-// changeBacklogItem applies fn to item id under the backlog's lock.
 // setBacklogLimits sets the limits given (nil leaves one as it is) and
 // returns them all: `backlog limit` and :backlog's L.
 func setBacklogLimits(global, perRepo *int) (backlog.Limits, error) {
-	var l backlog.Limits
-	err := updateBacklog(func(q *backlog.Backlog) error {
-		if global != nil {
-			q.Limits.Global = *global
-		}
-		if perRepo != nil {
-			q.Limits.PerRepo = *perRepo
-		}
-		if q.Limits.Global < 1 || q.Limits.PerRepo < 1 {
-			return errors.New("a limit is at least 1")
-		}
-		l = q.Limits
-		return nil
-	})
-	return l, err
+	ctx, cancel := backlogCtx()
+	defer cancel()
+	return backlogLocal().SetLimits(ctx, global, perRepo)
 }
 
+// changeBacklogItem applies fn to item id.
 func changeBacklogItem(id int, fn func(it *backlog.Item) error) error {
-	return updateBacklog(func(q *backlog.Backlog) error {
-		it := q.Item(id)
-		if it == nil {
-			return fmt.Errorf("no backlog item #%d", id)
-		}
-		if err := fn(it); err != nil {
-			return err
-		}
-		it.Updated = time.Now()
-		return nil
-	})
+	ctx, cancel := backlogCtx()
+	defer cancel()
+	return backlogLocal().Change(ctx, id, fn)
 }
 
-func cancelBacklogItem(id int) error {
-	return changeBacklogItem(id, func(it *backlog.Item) error {
-		if it.State == backlog.Done || it.State == backlog.Cancelled {
-			return fmt.Errorf("#%d is %s already", id, it.State)
-		}
-		it.State, it.Note = backlog.Cancelled, "cancelled"
-		if r := it.Current(); r != nil {
-			now := time.Now()
-			r.Ended, r.Outcome, r.Error = &now, backlog.OutcomeLost, "cancelled"
-		}
-		return nil
-	})
+// backlogDo does one of Local's item commands to item id.
+func backlogDo(do func(l *backlog.Local, ctx context.Context, id int) error, id int) error {
+	ctx, cancel := backlogCtx()
+	defer cancel()
+	return do(backlogLocal(), ctx, id)
 }
 
-// markBacklogMerged records a merge made here at once, rather than leaving
-// the item "ready to merge" until a pass sees the PR merged. The pass
-// still deletes its boxes (done items keep none).
-func markBacklogMerged(id int) error {
-	return changeBacklogItem(id, func(it *backlog.Item) error {
-		if it.State == backlog.Cancelled {
-			return nil
-		}
-		it.State, it.Note, it.ReadySHA = backlog.Done, "merged", ""
-		return nil
-	})
-}
+func cancelBacklogItem(id int) error { return backlogDo((*backlog.Local).Cancel, id) }
+
+// markBacklogMerged records a merge made here at once (Local.Merged).
+func markBacklogMerged(id int) error { return backlogDo((*backlog.Local).Merged, id) }
+
+func retryBacklogItem(id int) error { return backlogDo((*backlog.Local).Retry, id) }
 
 func requestBacklogChange(id int, text string) error {
-	return changeBacklogItem(id, func(it *backlog.Item) error {
-		return backlog.RequestChange(it, text, time.Now())
-	})
-}
-
-func retryBacklogItem(id int) error {
-	return changeBacklogItem(id, func(it *backlog.Item) error {
-		if it.State != backlog.NeedsYou {
-			return fmt.Errorf("#%d is %s, not waiting for you", id, it.State)
-		}
-		it.State, it.Note, it.Extra = backlog.Active, "retrying", it.Extra+1
-		// A failure seen before counts as new: re-run its jobs again first.
-		it.Reruns, it.Updates = nil, nil
-		return nil
-	})
+	ctx, cancel := backlogCtx()
+	defer cancel()
+	return backlogLocal().RequestChange(ctx, id, text)
 }
 
 func runBacklogLs(cmd *cobra.Command, args []string) error {

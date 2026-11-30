@@ -60,12 +60,3 @@ func TestPRBranch(t *testing.T) {
 		}
 	}
 }
-
-func TestPRGoalPrompt(t *testing.T) {
-	p := prGoalPrompt("make CI pass", "o/r", 7, "fix/x")
-	for _, want := range []string{"make CI pass\n", "o/r", "fix/x", "#7", "never force-push", "don't open a new pull request", "gh pr comment 7"} {
-		if !strings.Contains(p, want) {
-			t.Errorf("prompt lacks %q:\n%s", want, p)
-		}
-	}
-}

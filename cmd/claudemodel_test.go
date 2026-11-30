@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	boxrun "github.com/cdalar/onctl/pkg/run"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -103,17 +104,17 @@ func TestGoalRunnerCarriesModel(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	g := goalRun{dir: "/root/x", branch: "boxctl/b", goalDir: "/root/.boxctl/goals/1", envFile: "/run/boxctl/s.env", args: c.args()}
+	g := boxrun.TaskRunner{Dir: "/root/x", Branch: "boxctl/b", TaskDir: "/root/.boxctl/goals/1", EnvFile: "/run/boxctl/s.env", Args: c.args()}
 	want := `claude -p "$(cat "$d/prompt.txt")" --dangerously-skip-permissions --output-format stream-json --verbose '--model' 'claude-sonnet-5-5' '--effort' 'medium' >>`
-	if s := g.runnerScript(); !strings.Contains(s, want) {
+	if s := g.Script(); !strings.Contains(s, want) {
 		t.Errorf("runner script lacks\n%s\n---\n%s", want, s)
 	}
 
 	// No flags: the environment's model, and no --effort at all.
 	setModelFlags(t, "", "")
 	c, _ = resolveModel(nil, modelSources(nil, &config.Config{}))
-	g.args = c.args()
-	if s := g.runnerScript(); !strings.Contains(s, `--verbose '--model' 'fable' >>`) {
+	g.Args = c.args()
+	if s := g.Script(); !strings.Contains(s, `--verbose '--model' 'fable' >>`) {
 		t.Errorf("runner script without flags doesn't use %s:\n%s", envClaudeModel, s)
 	}
 }

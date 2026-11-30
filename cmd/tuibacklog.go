@@ -15,13 +15,13 @@ import (
 
 // `:backlog`: boxctl backlog in boxctl board. The rows are
 // ~/.boxctl/backlog.json, read again on every refresh; the passes that move
-// it (backlogdispatch.go) run every backlogPassEvery while the board is
+// it (backlogdispatch.go) run every backlog.PassEvery while the board is
 // open, whatever view is shown -- the board is the backlog's loop unless
 // `boxctl backlog dispatch` already is. boxctl tui never runs them.
 
 type (
 	tuiBacklogPassMsg struct {
-		events []backlogEvent
+		events []backlog.Event
 		err    error
 	}
 	tuiBacklogDoneMsg struct { // a key's change to the backlog was made
@@ -96,7 +96,7 @@ func (m *tuiModel) backlogPass() tea.Cmd {
 	return func() tea.Msg {
 		ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
 		defer cancel()
-		events, err := r.pass(ctx)
+		events, err := r.Pass(ctx)
 		return tuiBacklogPassMsg{events: events, err: err}
 	}
 }
@@ -106,7 +106,7 @@ func (m *tuiModel) backlogPass() tea.Cmd {
 func (m *tuiModel) backlogPassed(msg tuiBacklogPassMsg) tea.Cmd {
 	m.backlogPassing = false
 	m.backlogPassAt = time.Now()
-	var held errLoopHeld
+	var held backlog.ErrLoopHeld
 	m.backlogHeld = ""
 	cmds := []tea.Cmd{loadBacklogMsg}
 	if m.backlogPassAgain {
@@ -115,15 +115,15 @@ func (m *tuiModel) backlogPassed(msg tuiBacklogPassMsg) tea.Cmd {
 	}
 	switch {
 	case errors.As(msg.err, &held):
-		m.backlogHeld = held.holder
+		m.backlogHeld = held.Holder
 	case msg.err != nil:
 		cmds = append(cmds, m.fail("backlog: %v", msg.err))
 	case len(msg.events) > 0:
 		e := msg.events[len(msg.events)-1]
-		if e.err {
-			cmds = append(cmds, m.fail("backlog %s", e.text))
+		if e.Err {
+			cmds = append(cmds, m.fail("backlog %s", e.Text))
 		} else {
-			cmds = append(cmds, m.say("backlog %s", e.text))
+			cmds = append(cmds, m.say("backlog %s", e.Text))
 		}
 	}
 	return tea.Batch(cmds...)

@@ -3,7 +3,7 @@ module github.com/boxctl-io/boxctl-cli
 go 1.26.10
 
 require (
-	github.com/cdalar/onctl v0.1.39-0.20261129194727-0413e7ef1f02
+	github.com/cdalar/onctl v0.1.39-0.20261130085736-1c25de4d69eb
 	github.com/charmbracelet/bubbles v1.0.0
 	github.com/charmbracelet/bubbletea v1.3.10
 	github.com/charmbracelet/lipgloss v1.1.0
@@ -33,7 +33,7 @@ require (
 	github.com/rivo/uniseg v0.4.7 // indirect
 	github.com/spf13/pflag v1.1.0 // indirect
 	github.com/xo/terminfo v0.0.0-20220910002029-abceb7e1c41e // indirect
-	golang.org/x/net v0.62.0 // indirect
+	golang.org/x/net v0.63.0 // indirect
 	golang.org/x/sys v0.50.0 // indirect
 	golang.org/x/text v0.44.0 // indirect
 )

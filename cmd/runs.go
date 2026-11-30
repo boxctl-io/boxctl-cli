@@ -163,7 +163,7 @@ func (r runsRow) cells() []string {
 func allRuns(q *backlog.Backlog, vms []client.VM) []runsRow {
 	var boxes map[string]backlog.Box
 	if vms != nil {
-		boxes = backlogBoxes(vms)
+		boxes = backlog.BoxesOf(vms)
 	}
 	var rows []runsRow
 	for _, r := range backlogRuns(q, boxes, 0) {

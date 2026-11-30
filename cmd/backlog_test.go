@@ -96,6 +96,13 @@ func backlogServer(t *testing.T) (*client.Client, func([]client.VM), *[]string) 
 	return client.New(srv.URL, "tok"), func(v []client.VM) { mu.Lock(); vms = v; mu.Unlock() }, &calls
 }
 
+// waitLaunches waits for r's launches to have recorded how they went.
+func waitLaunches(r *backlog.Dispatcher) {
+	for r.InFlight() > 0 {
+		time.Sleep(5 * time.Millisecond)
+	}
+}
+
 func stubBacklog(t *testing.T, launch func(args []string) (string, error)) *fakeForge {
 	t.Helper()
 	t.Setenv("HOME", t.TempDir())
@@ -128,10 +135,10 @@ func TestBacklogPass(t *testing.T) {
 	ctx := context.Background()
 
 	// Pass 1: a code run starts.
-	if _, err := r.pass(ctx); err != nil {
+	if _, err := r.Pass(ctx); err != nil {
 		t.Fatal(err)
 	}
-	r.wg.Wait()
+	waitLaunches(r)
 	if len(launched) != 1 || !strings.Contains(launched[0], "--box q1-code-1 --backlog-item 1 --run-kind code --task fix the bug") {
 		t.Fatalf("launched = %v", launched)
 	}
@@ -141,17 +148,17 @@ func TestBacklogPass(t *testing.T) {
 	}
 	// A second loop is refused while this one holds the backlog.
 	other, _ := newBacklogRunner(c)
-	other.owner = "elsewhere"
-	if _, err := other.pass(ctx); !errors.As(err, new(errLoopHeld)) {
+	other.Owner = "elsewhere"
+	if _, err := other.Pass(ctx); !errors.As(err, new(backlog.ErrLoopHeld)) {
 		t.Errorf("second loop: %v", err)
 	}
 
 	// Pass 2: the run is done with a PR. Pass 3: its CI fails -> re-run.
 	setVMs([]client.VM{{Name: "q1-code-1", State: "running", RunStatus: json.RawMessage(`{"status":"done","branch":"boxctl/fix-1","pr_url":"https://github.com/o/r/pull/5"}`)}})
-	if _, err := r.pass(ctx); err != nil {
+	if _, err := r.Pass(ctx); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := r.pass(ctx); err != nil {
+	if _, err := r.Pass(ctx); err != nil {
 		t.Fatal(err)
 	}
 	q, _ = loadBacklog()
@@ -160,17 +167,17 @@ func TestBacklogPass(t *testing.T) {
 		t.Fatalf("after CI failed: PR %d, branch %q, forge %v", it.PR, it.Branch, calls)
 	}
 	// Pass 4: it fails again -> a ci_fix run on #5, and the code run's box goes.
-	if _, err := r.pass(ctx); err != nil {
+	if _, err := r.Pass(ctx); err != nil {
 		t.Fatal(err)
 	}
-	r.wg.Wait()
+	waitLaunches(r)
 	if len(launched) != 2 || !strings.Contains(launched[1], "--box q1-ci-2") || !strings.Contains(launched[1], "--pr 5") {
 		t.Fatalf("follow-up launch = %v", launched)
 	}
 	if !slices.Contains(*calls, "DELETE /api/vms/q1-code-1") {
 		t.Errorf("calls = %v", *calls)
 	}
-	r.release()
+	r.Release()
 	if q, _ = loadBacklog(); q.Loop != "" {
 		t.Errorf("loop not released: %q", q.Loop)
 	}
@@ -182,10 +189,10 @@ func TestBacklogLaunchRefusedAndFailed(t *testing.T) {
 	c, _, _ := backlogServer(t)
 	_, _ = addBacklogItem("o/r", "g", "", "", 0)
 	r, _ := newBacklogRunner(c)
-	if _, err := r.pass(context.Background()); err != nil {
+	if _, err := r.Pass(context.Background()); err != nil {
 		t.Fatal(err)
 	}
-	r.wg.Wait()
+	waitLaunches(r)
 	q, _ := loadBacklog()
 	it := q.Item(1)
 	if it.State != backlog.Queued || len(it.Runs) != 0 || time.Until(q.Backoff) <= 0 || !strings.Contains(it.Note, "active boxes") {
@@ -194,10 +201,10 @@ func TestBacklogLaunchRefusedAndFailed(t *testing.T) {
 
 	answer = "Error: cloning o/r on q2-code-1: exit status 128\n"
 	_ = backlog.Update(mustBacklogPath(), func(q *backlog.Backlog) error { q.Backoff = time.Time{}; return nil })
-	if _, err := r.pass(context.Background()); err != nil {
+	if _, err := r.Pass(context.Background()); err != nil {
 		t.Fatal(err)
 	}
-	r.wg.Wait()
+	waitLaunches(r)
 	q, _ = loadBacklog()
 	if run := q.Item(1).Last(); run == nil || run.Outcome != backlog.OutcomeFailed || !strings.Contains(run.Error, "cloning") {
 		t.Fatalf("failed launch: %+v", q.Item(1))
@@ -393,7 +400,7 @@ func TestTUIBacklogRequestChanges(t *testing.T) {
 // A pass asked for while one is going runs as soon as that one ends: the
 // one going may have read GitHub before the change that asked.
 func TestTUIBacklogPassAgain(t *testing.T) {
-	m := tuiModel{qr: &backlogRunner{}, backlogPassing: true}
+	m := tuiModel{qr: &backlog.Dispatcher{}, backlogPassing: true}
 	if cmd := m.backlogPass(); cmd != nil || !m.backlogPassAgain {
 		t.Fatalf("pass while passing: %v %v", cmd != nil, m.backlogPassAgain)
 	}

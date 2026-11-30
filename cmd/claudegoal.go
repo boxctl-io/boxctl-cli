@@ -43,8 +43,6 @@ import (
 // The run outlives the terminal and ends in a pull request, so it needs
 // the GitHub token stored on the box: an unattended run refuses --github off.
 
-const boxGoalsDir = "/root/.boxctl/goals"
-
 // boxWorkspace is the parent directory of the clones when there is more than
 // one repository; a single one is cloned straight to /root/<name>.
 const boxWorkspace = "/root/workspace"
@@ -145,126 +143,6 @@ func issueGoal(repo string, number int, extra string) string {
 		g += "\n\n" + extra
 	}
 	return g
-}
-
-// goalPrompt is what Claude is told: the goal, then how the run ends. dirs
-// are the clones of repos (parallel slices); with more than one, Claude is in
-// the directory above them. Claude pushes and writes each pull request to
-// a file (prFiles) and the runner opens it, so the agent's instructions
-// don't depend on the forge or its CLI.
-func goalPrompt(goal string, repos, dirs []string, branch, goalDir string) string {
-	files := prFiles(goalDir, dirs)
-	if len(repos) == 1 {
-		return goal + `
-
----
-You're running unattended on a box, in a clone of ` + repos[0] + ` on the new branch ` + branch + `; nobody can answer questions, so make reasonable decisions and say what you assumed. When the task is done: commit your work, push the branch (git push -u origin ` + branch + `), and write the pull request to ` + files[0] + `: its title on the first line, a blank line, then its body. The body must contain the task above, word for word, under "## Task", and a summary of what you changed and anything left undone under "## Summary". Don't open the pull request yourself: it's opened from that file once you finish. If you can't get anywhere, don't push or write the file: say why in your final answer.`
-	}
-	var list []string
-	for i, r := range repos {
-		list = append(list, "- "+r+", in "+dirs[i]+"; its pull request goes in "+files[i])
-	}
-	return goal + `
-
----
-You're running unattended on a box, in a directory that holds a clone of each of these repositories, every one on the new branch ` + branch + `:
-` + strings.Join(list, "\n") + `
-
-Nobody can answer questions, so make reasonable decisions and say what you assumed. Change only the repositories the task needs. When the task is done, for each repository you changed: commit your work, push the branch (git -C <its directory> push -u origin ` + branch + `), and write its pull request to the file listed with it: the title on the first line, a blank line, then the body. Each body must contain the task above, word for word, under "## Task", and under "## Summary" what you changed in that repository and anything left undone; when the change spans repositories, also say which others it changes. Don't open the pull requests yourself: they're opened from those files once you finish. Leave a repository you didn't change alone: no commit, no push, no file. If you can't get anywhere, don't push or write any file: say why in your final answer.`
-}
-
-// prFiles is where Claude writes the pull request for each of dirs: pr.md
-// in goalDir for one repository, pr-<its directory's name>.md for several.
-func prFiles(goalDir string, dirs []string) []string {
-	if len(dirs) <= 1 {
-		return []string{goalDir + "/pr.md"}
-	}
-	files := make([]string, len(dirs))
-	for i, d := range dirs {
-		files[i] = goalDir + "/pr-" + path.Base(d) + ".md"
-	}
-	return files
-}
-
-// goalRun is one unattended run.
-type goalRun struct {
-	dir, branch string
-	repoDirs    []string // the clones to look for pull requests in; dir itself if empty
-	goalDir     string   // where its prompt, log and status live
-	envFile     string   // secrets to source and delete first
-	args        []string // extra arguments for claude
-	gh          string   // gh to ask about the pull request; "" for the box's
-}
-
-// runnerScript is the shell script the session runs: pick up the credentials, run
-// claude -p to the end, then find the pull request on the branch in each
-// repository -- opening it from the file Claude wrote (prFiles) if Claude
-// pushed the branch and there's none yet -- and write down how it went.
-// status.json's pr_url is the first pull request, pr_urls all of them.
-func (g goalRun) runnerScript() string {
-	gh := `gh=/usr/bin/gh; [ -x "$gh" ] || gh=gh`
-	if g.gh != "" {
-		gh = "gh=" + shellQuote(g.gh)
-	}
-	repoDirs := g.repoDirs
-	if len(repoDirs) == 0 {
-		repoDirs = []string{g.dir}
-	}
-	var prFor []string
-	for i, f := range prFiles(g.goalDir, repoDirs) {
-		prFor = append(prFor, "pr_for "+shellQuote(repoDirs[i])+" "+shellQuote(f))
-	}
-	var extra []string
-	for _, a := range g.args {
-		extra = append(extra, shellQuote(a))
-	}
-	return `#!/bin/sh
-f=` + shellQuote(g.envFile) + `
-if [ -f "$f" ]; then . "$f"; rm -f "$f"; fi
-PATH="$HOME/.local/bin:$PATH"; export PATH
-# Claude refuses --dangerously-skip-permissions as root unless it's told it's in a sandbox -- which a box is.
-IS_SANDBOX=1; export IS_SANDBOX
-d=` + shellQuote(g.goalDir) + `
-` + gh + `
-first=""; urls=""
-status() { # status error
-  printf '{"status":"%s","branch":"%s","pr_url":"%s","pr_urls":[%s],"error":"%s","updated":"%s"}\n' "$1" ` + shellQuote(g.branch) + ` "$first" "$urls" "$2" "$(date -u +%Y-%m-%dT%H:%M:%SZ)" >"$d/status.json.tmp" && mv "$d/status.json.tmp" "$d/status.json"
-  # And to the control plane, over the box's vsock device, if the image
-  # can (boxctl-vms's images/claude-agent/boxctl-status): best effort, in
-  # the background, waited for at the end. It re-reads the file under a
-  # lock, so the last report through is the newest.
-  if command -v boxctl-status >/dev/null; then setsid boxctl-status "$d/status.json" >>"$d/status-report.log" 2>&1 </dev/null & fi
-}
-cd ` + shellQuote(g.dir) + ` || { status failed "no project directory"; exit 1; }
-status running ""
-claude -p "$(cat "$d/prompt.txt")" --dangerously-skip-permissions --output-format stream-json --verbose ` + strings.Join(extra, " ") + ` >>"$d/claude.log" 2>&1
-rc=$?
-# pr_for dir file: the pull request on the branch in dir, opened from file
-# (or from the commits, with no file) when the run went well, the branch
-# is pushed and it has none yet. A follow-up's is there already.
-pr_for() {
-  u=$(cd "$1" 2>/dev/null && "$gh" pr list --head ` + shellQuote(g.branch) + ` --state all --json url --jq '.[0].url' 2>/dev/null)
-  if [ -z "$u" ] && [ "$rc" -eq 0 ] && git -C "$1" ls-remote --exit-code --heads origin ` + shellQuote(g.branch) + ` >/dev/null 2>&1; then
-    if [ -s "$2" ]; then
-      tail -n +3 "$2" >"$2.body"
-      u=$(cd "$1" && "$gh" pr create --head ` + shellQuote(g.branch) + ` --title "$(head -n 1 "$2")" --body-file "$2.body" 2>>"$d/pr.log" | tail -n 1)
-    else
-      u=$(cd "$1" && "$gh" pr create --head ` + shellQuote(g.branch) + ` --fill 2>>"$d/pr.log" | tail -n 1)
-    fi
-  fi
-  if [ -n "$u" ]; then [ -n "$first" ] || first=$u; urls="$urls${urls:+,}\"$u\""; fi
-}
-` + strings.Join(prFor, "\n") + `
-if [ "$rc" -ne 0 ]; then status failed "claude exited with status $rc"
-elif [ -z "$first" ]; then status failed "claude finished without a pull request: it pushed nothing, or opening one failed ($d/pr.log)"
-else status done ""
-fi
-# Let the reports finish before the session ends: the multiplexer hangs up on the
-# session's process group when this exits, which can catch the last
-# boxctl-status before setsid has moved it out -- the final report was
-# lost that way. Seconds usually; the sender gives up after two minutes.
-wait
-`
 }
 
 // reposToUse is the --repo values, or this directory's GitHub repository.
@@ -417,7 +295,7 @@ func runRepo(cmd *cobra.Command, args []string) error {
 	default:
 		return fmt.Errorf("--github must be %s or %s", githubStore, githubOff)
 	}
-	dirs, workDir := repoDirs(repos)
+	dirs, _ := repoDirs(repos)
 	// A box with several repositories is named for the workspace, not for one of them.
 	namePrefix := "workspace"
 	if len(repos) == 1 {
@@ -534,24 +412,12 @@ func runRepo(cmd *cobra.Command, args []string) error {
 		return s.Start(ctx)
 	}
 
-	sess := boxrun.NewWorkspace(workDir, "")
-	sess.Session = agent.name + "-goal-" + id
-	g := goalRun{dir: workDir, repoDirs: dirs, branch: branch, goalDir: boxGoalsDir + "/" + id, envFile: sess.EnvFile(), args: args}
-	if err := boxrun.StageEnv(ctx, s.Box, sess, env); err != nil {
-		return fmt.Errorf("passing Claude its credentials: %w", err)
-	}
-	prompt := goalPrompt(goal, repos, dirs, branch, g.goalDir)
+	prompt := boxrun.TaskPrompt(goal, repos, dirs, branch, boxrun.TaskDir(id))
 	if claudePR != 0 {
-		prompt = prGoalPrompt(goal, repos[0], claudePR, branch)
+		prompt = boxrun.FollowUpPrompt(goal, repos[0], claudePR, branch)
 	}
-	if err := s.Box.Run(ctx, "umask 077 && mkdir -p "+shellQuote(g.goalDir)+" && cat >"+shellQuote(g.goalDir+"/prompt.txt"), strings.NewReader(prompt)); err != nil {
-		return fmt.Errorf("writing the task on %s: %w", name, err)
-	}
-	if err := s.Box.Run(ctx, "cat >"+shellQuote(g.goalDir+"/run.sh")+" && ln -sfn "+shellQuote(g.goalDir)+" "+boxGoalsDir+"/latest", strings.NewReader(g.runnerScript())); err != nil {
-		return fmt.Errorf("writing the runner on %s: %w", name, err)
-	}
-	if err := s.Box.Run(ctx, s.Mux.Start(sess, "sh "+shellQuote(g.goalDir+"/run.sh"), true), nil); err != nil {
-		return fmt.Errorf("starting Claude on %s: %w", name, err)
+	if err := s.StartTask(ctx, boxrun.Task{ID: id, Prompt: prompt, Env: env, Args: args}); err != nil {
+		return err
 	}
 	started = true
 	if len(repos) > 1 {
@@ -698,7 +564,7 @@ func goalLogs(ctx context.Context, name string, follow bool) error {
 // logsScript prints the latest goal's status and log. Following, it
 // stops once the run has ended, with the status it ended with.
 func logsScript(follow bool) string {
-	d := boxGoalsDir + "/latest"
+	d := boxrun.TasksDir + "/latest"
 	s := `[ -d ` + d + ` ] || { echo "no --task run on this box" >&2; exit 1; }
 cat ` + d + `/status.json 2>/dev/null
 `

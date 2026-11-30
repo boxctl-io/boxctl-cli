@@ -123,10 +123,10 @@ func runTUIApp(app *tuiApp) error {
 	if qr, err := newBacklogRunner(m.c); err == nil {
 		m.qr = qr
 		defer func() {
-			if n := qr.inFlight(); n > 0 {
+			if n := qr.InFlight(); n > 0 {
 				fmt.Fprintf(os.Stderr, "Waiting for %d backlog run(s) to finish starting (Ctrl-C leaves them half-started)...\n", n)
 			}
-			qr.release()
+			qr.Release()
 		}()
 	}
 	p := tea.NewProgram(m, tea.WithAltScreen())
@@ -311,7 +311,7 @@ type tuiModel struct {
 
 	// qr runs the backlog's passes while the tui is open (nil in tests);
 	// backlogHeld names the other boxctl running them instead, if one is.
-	qr               *backlogRunner
+	qr               *backlog.Dispatcher
 	backlogPassing   bool
 	backlogPassAgain bool // a change asked for a pass while one was going
 	backlogPassAt    time.Time
@@ -478,7 +478,7 @@ func (m tuiModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 
 	case tuiTickMsg:
 		cmds := []tea.Cmd{m.refresh(), m.tick()}
-		if m.backlogOn && time.Since(m.backlogPassAt) >= backlogPassEvery {
+		if m.backlogOn && time.Since(m.backlogPassAt) >= backlog.PassEvery {
 			cmds = append(cmds, m.backlogPass())
 		}
 		return m, tea.Batch(cmds...)
