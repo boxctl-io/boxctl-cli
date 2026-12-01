@@ -161,41 +161,24 @@ func TestCheckTaskText(t *testing.T) {
 			t.Errorf("checkTaskText(%q) = %v", ok, err)
 		}
 	}
-	// The backlog's own runs pass its text through whatever its length.
-	t.Cleanup(func() { claudeBacklogItem, claudeTaskTyped = 0, true })
-	claudeBacklogItem = 3
-	if err := checkTaskText("fix"); err != nil {
-		t.Errorf("a backlog run's task was refused: %v", err)
-	}
+	t.Cleanup(func() { claudeTaskTyped = true })
 	// A task typed in the tui (:repos or :prs, g) was asked for as a task,
 	// so a short one such as "review" runs.
-	claudeBacklogItem, claudeTaskTyped = 0, false
+	claudeTaskTyped = false
 	if err := checkTaskText("review"); err != nil {
 		t.Errorf("a task from the tui was refused: %v", err)
 	}
 }
 
-// An unattended run's box is labeled with its kind: a backlog follow-up's
-// own (--run-kind), else change on a pull request's branch, else code.
+// An unattended run's box is labeled with its kind: change on a pull
+// request's branch, else code.
 func TestUnattendedRunKind(t *testing.T) {
-	t.Cleanup(func() { claudeRunKind, claudePR = "", 0 })
-	for _, tt := range []struct {
-		runKind string
-		pr      int
-		want    string
-	}{
-		{"", 0, "code"},
-		{"", 7, "change"},
-		{"ci_fix", 7, "ci_fix"},
-		{"conflict_fix", 7, "conflict_fix"},
-	} {
-		claudeRunKind, claudePR = tt.runKind, tt.pr
-		if got, err := unattendedRunKind(); err != nil || got != tt.want {
-			t.Errorf("--run-kind %q --pr %d: %q, %v; want %q", tt.runKind, tt.pr, got, err, tt.want)
-		}
+	t.Cleanup(func() { claudePR = 0 })
+	if got := unattendedRunKind(); got != "code" {
+		t.Errorf("no --pr: %q", got)
 	}
-	claudeRunKind = "interactive"
-	if _, err := unattendedRunKind(); err == nil {
-		t.Error("--run-kind interactive was accepted for an unattended run")
+	claudePR = 7
+	if got := unattendedRunKind(); got != "change" {
+		t.Errorf("--pr 7: %q", got)
 	}
 }

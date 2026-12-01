@@ -108,7 +108,7 @@ func stubIssues(t *testing.T) *issueForge {
 // a repository not named is refused, since its issue would never be read.
 // Until then it's the file, and GitHub isn't asked anything.
 func TestBacklogOnIssues(t *testing.T) {
-	stubBacklog(t, func([]string) (string, error) { return "", nil })
+	stubBacklog(t, func(backlog.Action) error { return nil })
 	gh := stubIssues(t)
 
 	if _, err := addBacklogItem("o/r", "in the file", "", "", 0); err != nil {

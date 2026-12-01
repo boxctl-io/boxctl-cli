@@ -2,47 +2,37 @@ package cmd
 
 import (
 	"context"
-	"errors"
 	"fmt"
 	"io"
 	"os"
-	"os/exec"
 	"path/filepath"
-	"strconv"
 	"strings"
 
 	"github.com/cdalar/onctl/pkg/backlog"
 	client "github.com/cdalar/onctl/pkg/boxesapi"
 	"github.com/cdalar/onctl/pkg/forge"
+
+	boxrun "github.com/cdalar/onctl/pkg/run"
 )
 
 // The backlog's loop is onctl's pkg/backlog (Dispatcher: a pass observes,
 // Decide decides, it acts); this is boxctl's part, shared by boxctl board
 // (a pass every backlog.PassEvery while it's open) and `boxctl backlog
-// dispatch` (the same, with no screen). A run is `boxctl claude --repo R
-// --box <name> --run-kind K --task "..."` (plus --pr N for a follow-up)
-// run as a child process, its output kept in
-// ~/.boxctl/backlog/logs/<box>.log.
+// dispatch` (the same, with no screen). A run is started here, as
+// onctl's is (backlog.StartOptions, run.StartUnattended), with what
+// boxctl adds -- its harness, model and image -- and what that says kept
+// in ~/.boxctl/backlog/logs/<box>.log.
 
 // newBacklogRunner is the backlog's loop, run here: pkg/backlog's
-// Dispatcher on this machine's backlog, launching each run as a child
-// boxctl claude.
+// Dispatcher on this machine's backlog, starting each run itself.
 func newBacklogRunner(c *client.Client) (*backlog.Dispatcher, error) {
-	exe, err := os.Executable()
-	if err != nil {
-		return nil, fmt.Errorf("finding boxctl: %w", err)
-	}
 	l := backlogLocal()
 	host, _ := os.Hostname()
 	return &backlog.Dispatcher{
 		Store: l, Path: l.Path, Boxes: c, Owner: fmt.Sprintf("%s:%d", host, os.Getpid()),
 		Forge: func(ctx context.Context) (forge.Code, error) { return backlogForge(ctx) },
-		Launch: func(_ context.Context, a backlog.Action) error {
-			out, err := launchCommand(exe, backlogLaunchArgs(a), backlogLogPath(l.Path, a.Box))
-			if err != nil {
-				return errors.New(claudeFailure(out, err))
-			}
-			return nil
+		Launch: func(ctx context.Context, a backlog.Action) error {
+			return launchBacklogRun(ctx, c, a, backlogLogPath(l.Path, a.Box))
 		},
 	}, nil
 }
@@ -55,45 +45,99 @@ func destroyBox(ctx context.Context, c *client.Client, name string) error {
 	return nil
 }
 
-// backlogLaunchArgs is the boxctl command line of a run, less the binary.
-func backlogLaunchArgs(a backlog.Action) []string {
-	args := []string{"claude", "--repo", a.Repo, "--box", a.Box, "--backlog-item", strconv.Itoa(a.Item), "--run-kind", string(a.Run), "--task", a.Goal}
-	if a.Run != backlog.Code && a.PR != 0 {
-		args = append(args, "--pr", strconv.Itoa(a.PR))
-	}
-	if a.Model != "" {
-		args = append(args, "--model", a.Model)
-	}
-	if a.Harness != "" {
-		args = append(args, "--harness", a.Harness)
-	}
-	if apiURLFlag != "" {
-		args = append(args, "--api-url", apiURLFlag)
-	}
-	return args
-}
-
-// backlogLogPath is where a run's boxctl claude output goes.
+// backlogLogPath is where what starting a run says goes.
 func backlogLogPath(backlogPath, box string) string {
 	return filepath.Join(filepath.Dir(backlogPath), "backlog", "logs", box+".log")
 }
 
-// launchCommand runs a launch; a variable so tests stand in for boxctl
-// claude. It returns the end of its output, for a failure's reason.
-var launchCommand = func(exe string, args []string, logPath string) (string, error) {
+// launchBacklogRun starts a's run, what it says going to logPath; a
+// variable so tests stand in for it. Two may run at once, so it reads
+// no run's settings from boxctl claude's flags: the harness and model
+// are a's, the credentials found here, each time.
+var launchBacklogRun = func(ctx context.Context, c *client.Client, a backlog.Action, logPath string) error {
 	if err := os.MkdirAll(filepath.Dir(logPath), 0o700); err != nil {
-		return "", err
+		return err
 	}
 	log, err := os.OpenFile(logPath, os.O_CREATE|os.O_WRONLY|os.O_TRUNC, 0o600)
 	if err != nil {
-		return "", err
+		return err
 	}
 	defer func() { _ = log.Close() }()
-	tail := &tailBuffer{max: 4096}
-	c := exec.Command(exe, args...)
-	c.Stdout, c.Stderr = log, io.MultiWriter(log, tail)
-	err = c.Run()
-	return tail.String(), err
+	err = startBacklogRun(ctx, c, a, log)
+	if err != nil {
+		_, _ = fmt.Fprintf(log, "error: %v\n", err)
+	}
+	return err
+}
+
+func startBacklogRun(ctx context.Context, c *client.Client, a backlog.Action, log io.Writer) error {
+	note := func(format string, args ...any) { _, _ = fmt.Fprintf(log, format+"\n", args...) }
+	env, apiKey, err := claudeEnv(claudeAuthToken)
+	if err != nil {
+		return fmt.Errorf("a backlog run goes on without you: %w", err)
+	}
+	token, err := readGitHubToken(ctx)
+	if err != nil {
+		return err
+	}
+	h, err := pickHarness(ctx, a.Harness, true, note)
+	if err != nil {
+		return err
+	}
+	m, err := muxNamed(claudeAgent.defaultMux())
+	if err != nil {
+		return err
+	}
+	image, why := runImage(ctx, c, "", []string{a.Repo}, token)
+	if why != "" {
+		note("image %s (%s)", image, why)
+	}
+	proxy, err := sshProxyCommand()
+	if err != nil {
+		return err
+	}
+	boxes := &boxrun.ServiceBoxes{Client: c, Proxy: proxy, ReadyTimeout: claudeReadyTimeout,
+		Where: "on the boxes server", Progress: log, Stderr: log}
+	o, task, err := backlogStart(a, h, boxrun.Options{
+		Spec:  boxrun.BoxSpec{Image: image, Size: claudeSize, IdleTTL: claudeIdle},
+		Agent: claudeAgent.runAgent(), Mux: m,
+		GitHubToken: func(string, string) (string, error) { return token, nil },
+		Env:         env, APIKey: apiKey,
+		Command: "boxctl claude", Destroy: "boxctl rm",
+		Progress: log,
+	}, log)
+	if err != nil {
+		return err
+	}
+	return boxrun.StartUnattended(ctx, boxes, o, task)
+}
+
+// backlogStart is a's run as pkg/run starts it (backlog.StartOptions on
+// top of o), with boxctl's part: the model -- a's, else h's or your
+// settings' -- as claude's flags and the box's labels, and h put on the
+// box. What it picks is said on out.
+func backlogStart(a backlog.Action, h *harness, o boxrun.Options, out io.Writer) (boxrun.Options, boxrun.Task, error) {
+	var args []string
+	if a.Model != "" {
+		args = []string{"--model", a.Model}
+	}
+	model, err := resolveModel(args, modelSources(h, cfg))
+	if err != nil {
+		return o, boxrun.Task{}, err
+	}
+	_, _ = fmt.Fprintln(out, model.describe(boxModelSettings(h)))
+	a.Model = "" // in args, with what else claude gets
+	o.Args = append(append(model.args(), args...), o.Args...)
+	if h != nil {
+		o.Configure = func(ctx context.Context, box *boxSSH) error { return h.applyTo(ctx, box, out) }
+	}
+	o, task := backlog.StartOptions(a, o)
+	for k, v := range model.labels() {
+		if v != "" {
+			o.Spec.Labels[k] = v
+		}
+	}
+	return o, task, nil
 }
 
 // backlogForge is the forge the backlog's pull requests are on: GitHub,

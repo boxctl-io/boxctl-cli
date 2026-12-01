@@ -460,8 +460,9 @@ vet`, `gofmt`, and manual verification (`go build -o boxctl . && ./boxctl
   an image without `boxctl-status` shows its status as `?`. Every box
   `claude` creates is labeled (`runLabels` for `--repo`/`--task`:
   `boxctl.run=repo` for an attended run, else the run's kind --
-  `code`, `change` with `--pr`, or the backlog's `--run-kind` (hidden):
-  `ci_fix`, `conflict_fix` -- with `.repo`, `.branch`, `.issue`, `.agent`;
+  `code`, or `change` with `--pr`; a backlog run's box gets its own kind
+  (`ci_fix`, `conflict_fix`, ...) and `boxctl.backlog` from
+  `backlog.StartOptions` -- with `.repo`, `.branch`, `.issue`, `.agent`;
   `sessionLabels` for the rest: `boxctl.run=session` for an ephemeral
   run's, `box` for the project's own, with `boxctl.project`, the local
   directory it holds), and `boxctl label` labels one from before.
@@ -519,9 +520,12 @@ vet`, `gofmt`, and manual verification (`go build -o boxctl . && ./boxctl
   actions out -- tested as tables, keep it free of I/O. The
   `queued` item state and the `q<id>-` box names kept their old words.
   `backlogdispatch.go` is
-  the I/O: a run is `boxctl claude --repo R --box q<id>-<kind>-<n>
-  --backlog-item <id> --run-kind <kind> --task ...` (`--pr N` for a follow-up) run as a child
-  process, output in `~/.boxctl/backlog/logs/`, and `launching` is what
+  the I/O: a run is started in-process, as onctl's is
+  (`backlog.StartOptions`, `run.StartUnattended` on box
+  `q<id>-<kind>-<n>`), with boxctl's part in `backlogStart`: the item's
+  harness (`pickHarness`) and model (`resolveModel`), never `boxctl
+  claude`'s flag globals, since two runs can start at once. What it says
+  goes to `~/.boxctl/backlog/logs/`, and `launching` is what
   keeps a pass from calling a run still being set up lost. A refusal
   (`isRefusal` matches `internal/client`'s `refusalMessage` text) drops
   the run uncharged and backs off. The passes run in `boxctl board` every
