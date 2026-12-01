@@ -121,12 +121,11 @@ Leave --github at store: the box gets BOXCTL_GITHUB_TOKEN -- ideally a fine-grai
 const taskMinWords = 3
 
 // checkTaskText refuses a --task too short to be a task description.
-// Only a --task typed on the command line is checked: the backlog's runs
-// (--backlog-item) pass the backlog's text (or a follow-up's own prompt),
-// and the tui (--task-typed=false) asks for a task, so whatever is typed
-// there is meant as one -- an old --task habit can't reach it.
+// Only a --task typed on the command line is checked: the tui
+// (--task-typed=false) asks for a task, so whatever is typed there is
+// meant as one -- an old --task habit can't reach it.
 func checkTaskText(task string) error {
-	if task == "" || claudeBacklogItem != 0 || !claudeTaskTyped {
+	if task == "" || !claudeTaskTyped {
 		return nil
 	}
 	if n := len(strings.Fields(task)); n < taskMinWords {
@@ -204,19 +203,13 @@ func runLabels(kind string, repos []string, branch string, issue int) map[string
 }
 
 // unattendedRunKind is the kind of the unattended run this command
-// starts: the hidden --run-kind's (the backlog's follow-ups), else change
-// on --pr's branch, else code.
-func unattendedRunKind() (string, error) {
-	switch {
-	case claudeRunKind != "":
-		if !unattendedKind(claudeRunKind) {
-			return "", fmt.Errorf("--run-kind %q: not an unattended run's kind", claudeRunKind)
-		}
-		return claudeRunKind, nil
-	case claudePR != 0:
-		return string(backlog.Change), nil
+// starts: change on --pr's branch, else code. (The backlog's follow-ups,
+// ci_fix and the rest, are started by its loop, not by this command.)
+func unattendedRunKind() string {
+	if claudePR != 0 {
+		return string(backlog.Change)
 	}
-	return string(backlog.Code), nil
+	return string(backlog.Code)
 }
 
 // sessionLabels mark a box an interactive run creates: kind is
@@ -339,16 +332,11 @@ func runRepo(cmd *cobra.Command, args []string) error {
 	}
 	kind := ""
 	if goal != "" {
-		if kind, err = unattendedRunKind(); err != nil {
-			return err
-		}
+		kind = unattendedRunKind()
 	}
 	newBoxLabels = runLabels(kind, repos, branch, claudeIssue)
 	if claudePR != 0 {
 		newBoxLabels["boxctl.pr"] = strconv.Itoa(claudePR)
-	}
-	if claudeBacklogItem != 0 {
-		newBoxLabels["boxctl.backlog"] = strconv.Itoa(claudeBacklogItem)
 	}
 
 	localDir := ""

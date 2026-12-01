@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"io/fs"
 	"os"
 	"path/filepath"
@@ -126,10 +127,19 @@ func loadHarness(dir string) (*harness, error) {
 // apply puts the harness on the box. Its ~/.claude entries overwrite
 // your configuration's, so call it after copyClaudeConfig, not alongside.
 func (h *harness) apply(ctx context.Context, box *boxSSH) error {
+	return h.applyTo(ctx, box, nil)
+}
+
+// applyTo is apply, saying what it did on out -- or on the terminal,
+// with its progress, when out is nil.
+func (h *harness) applyTo(ctx context.Context, box *boxSSH, out io.Writer) error {
 	if !h.rules() {
 		return nil // only a model.json, which is boxctl's, not the box's
 	}
-	progress := newUploadProgress("Copying the harness "+bold(h.label), h.size)
+	var progress boxrun.Upload
+	if out == nil {
+		progress = newUploadProgress("Copying the harness "+bold(h.label), h.size)
+	}
 	if len(h.managed) > 0 {
 		err := boxrun.StreamTar(ctx, box, "mkdir -p "+harnessManagedDir+" && tar -xzf - -C "+harnessManagedDir+" && chmod 0644 "+harnessManagedDir+"/*", progress,
 			func(tw *tar.Writer) error { return boxrun.AddFiles(tw, h.dir, h.managed) })
@@ -143,6 +153,10 @@ func (h *harness) apply(ctx context.Context, box *boxSSH) error {
 		if err != nil {
 			return fmt.Errorf("harness: %w", err)
 		}
+	}
+	if out != nil {
+		_, _ = fmt.Fprintf(out, "Copied the harness %s (%s)\n", h.label, client.FormatBytes(h.size))
+		return nil
 	}
 	sayDone("Copied the harness %s %s", bold(h.label), dim("("+client.FormatBytes(h.size)+")"))
 	return nil
@@ -174,71 +188,80 @@ var (
 
 // prepareHarness picks and loads the run's harness into claudeHarness.
 func prepareHarness(ctx context.Context) error {
-	claudeHarness = nil
-	switch arg := claudeHarnessArg; {
+	h, err := pickHarness(ctx, claudeHarnessArg, unattendedRun(), sayNote)
+	claudeHarness = h
+	return err
+}
+
+// pickHarness is the harness a run gets for arg (--harness's, or a
+// backlog item's), as the table above says; unattended is a --task or
+// --issue run's. note says what was picked besides an explicit one.
+func pickHarness(ctx context.Context, arg string, unattended bool, note func(string, ...any)) (*harness, error) {
+	switch {
 	case arg == harnessNone:
-		return nil
+		return nil, nil
 	case arg != "":
-		if err := useHarness(ctx, arg); err != nil {
-			return err
+		h, err := openHarness(ctx, arg)
+		if err != nil {
+			return nil, err
 		}
-		return withRules(ctx, "--harness "+claudeHarness.label)
+		return withRules(ctx, h, "--harness "+h.label, unattended, note)
 	}
 	if home, err := os.UserHomeDir(); err == nil {
 		dir := filepath.Join(home, ".boxctl", "harness", "default")
 		if st, err := os.Stat(dir); err == nil && st.IsDir() {
-			var lerr error
-			if claudeHarness, lerr = loadHarness(dir); lerr != nil {
-				return lerr
+			h, err := loadHarness(dir)
+			if err != nil {
+				return nil, err
 			}
-			if claudeHarness.rules() || !unattendedRun() {
-				sayNote("Using your default harness %s (--harness %s to skip it)", dir, harnessNone)
+			if h.rules() || !unattended {
+				note("Using your default harness %s (--harness %s to skip it)", dir, harnessNone)
 			}
-			return withRules(ctx, "your default harness "+dir)
+			return withRules(ctx, h, "your default harness "+dir, unattended, note)
 		}
 	}
-	if !unattendedRun() {
-		return nil
+	if !unattended {
+		return nil, nil
 	}
-	if err := useHarness(ctx, harnessPROnly); err != nil {
-		return fmt.Errorf("an unattended run gets the pr-only harness (--harness %s to skip it): %w", harnessNone, err)
+	h, err := openHarness(ctx, harnessPROnly)
+	if err != nil {
+		return nil, fmt.Errorf("an unattended run gets the pr-only harness (--harness %s to skip it): %w", harnessNone, err)
 	}
-	sayNote("An unattended run gets the %s harness: pull request, never merge (--harness %s to skip it, or --harness <dir|name> for another)", claudeHarness.label, harnessNone)
-	return nil
+	note("An unattended run gets the %s harness: pull request, never merge (--harness %s to skip it, or --harness <dir|name> for another)", h.label, harnessNone)
+	return h, nil
 }
 
-// useHarness resolves and loads arg into claudeHarness.
-func useHarness(ctx context.Context, arg string) error {
+// openHarness resolves and loads arg.
+func openHarness(ctx context.Context, arg string) (*harness, error) {
 	dir, label, err := resolveHarness(ctx, arg)
 	if err != nil {
-		return err
+		return nil, err
 	}
 	h, err := loadHarness(dir)
 	if err != nil {
-		return err
+		return nil, err
 	}
 	h.label = label
-	claudeHarness = h
-	return nil
+	return h, nil
 }
 
 // unattendedRun: --task or --issue, which get pr-only by default.
 func unattendedRun() bool { return claudeTask != "" || claudeIssue != 0 }
 
-// withRules keeps a model-only claudeHarness (named by what) from
-// standing in for an unattended run's rules: pr-only takes its place,
-// carrying its model. Anything else is left as it is.
-func withRules(ctx context.Context, what string) error {
-	own := claudeHarness
-	if own == nil || own.rules() || !unattendedRun() {
-		return nil
+// withRules keeps a model-only harness own (named by what) from standing
+// in for an unattended run's rules: pr-only takes its place, carrying
+// its model. Anything else comes back as it is.
+func withRules(ctx context.Context, own *harness, what string, unattended bool, note func(string, ...any)) (*harness, error) {
+	if own == nil || own.rules() || !unattended {
+		return own, nil
 	}
-	if err := useHarness(ctx, harnessPROnly); err != nil {
-		return fmt.Errorf("%s has no rules, so this unattended run needs the pr-only harness too: %w", what, err)
+	h, err := openHarness(ctx, harnessPROnly)
+	if err != nil {
+		return nil, fmt.Errorf("%s has no rules, so this unattended run needs the pr-only harness too: %w", what, err)
 	}
-	claudeHarness.model, claudeHarness.modelFrom = own.model, own.label
-	sayNote("Using the %s of %s, which has no rules, so this unattended run also gets the %s harness: pull request, never merge (--harness %s to skip both)", harnessModelFile, what, claudeHarness.label, harnessNone)
-	return nil
+	h.model, h.modelFrom = own.model, own.label
+	note("Using the %s of %s, which has no rules, so this unattended run also gets the %s harness: pull request, never merge (--harness %s to skip both)", harnessModelFile, what, h.label, harnessNone)
+	return h, nil
 }
 
 // applyHarness is the harness step of starting a box: a no-op without

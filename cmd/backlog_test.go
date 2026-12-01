@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"slices"
@@ -18,6 +19,8 @@ import (
 	client "github.com/cdalar/onctl/pkg/boxesapi"
 	"github.com/cdalar/onctl/pkg/forge"
 	tea "github.com/charmbracelet/bubbletea"
+
+	boxrun "github.com/cdalar/onctl/pkg/run"
 )
 
 // fakeForge is the backlog's forge: every pull request is pr, and what
@@ -64,15 +67,42 @@ func (f *fakeForge) Merge(_ context.Context, repo string, n int, method, head st
 	return nil
 }
 
-func TestBacklogLaunchArgs(t *testing.T) {
-	got := strings.Join(backlogLaunchArgs(backlog.Action{Repo: "o/r", Box: "q1-ci-2", Item: 1, Run: backlog.CIFix, PR: 7, Goal: "fix", Model: "opus", Harness: "visual"}), " ")
-	// A one-word task: the backlog's runs skip --task's word count
-	// (runRepo), which is there for a description typed by hand.
-	if got != "claude --repo o/r --box q1-ci-2 --backlog-item 1 --run-kind ci_fix --task fix --pr 7 --model opus --harness visual" {
-		t.Errorf("follow-up: %s", got)
+// A backlog run is started here, not by a boxctl claude of its own, so
+// what that would have read from its flags is the item's: its model, on
+// claude's command line once and on the box's labels, and its harness,
+// put on the box. A follow-up works on the pull request's own branch.
+func TestBacklogStart(t *testing.T) {
+	t.Setenv("HOME", t.TempDir())
+	h := &harness{label: "visual", managed: []string{"managed-settings.json"}}
+	a := backlog.Action{Repo: "o/r", Box: "q1-ci-2", Item: 1, Run: backlog.CIFix, PR: 7, Branch: "boxctl/fix-1", Goal: "fix", Model: "opus"}
+	var said strings.Builder
+	o, task, err := backlogStart(a, h, boxrun.Options{Args: []string{"--verbose"}}, &said)
+	if err != nil {
+		t.Fatal(err)
 	}
-	if got := strings.Join(backlogLaunchArgs(backlog.Action{Repo: "o/r", Box: "q1-code-1", Item: 1, Run: backlog.Code, Goal: "g"}), " "); strings.Contains(got, "--pr") {
-		t.Errorf("code run: %s", got)
+	if got := strings.Join(task.Args, " "); got != "--model opus --verbose" {
+		t.Errorf("claude's args: %s", got)
+	}
+	l := o.Spec.Labels
+	if l[labelModel] != "opus" || l["boxctl.backlog"] != "1" || l["boxctl.pr"] != "7" || l["boxctl.run"] != "ci_fix" {
+		t.Errorf("labels: %v", l)
+	}
+	if o.Configure == nil {
+		t.Error("the harness isn't put on the box")
+	}
+	if o.Branch != "boxctl/fix-1" || !o.BranchExists || o.Box != "q1-ci-2" || !o.Detach {
+		t.Errorf("options: branch %q exists %v box %q detach %v", o.Branch, o.BranchExists, o.Box, o.Detach)
+	}
+	if !strings.Contains(said.String(), "opus") {
+		t.Errorf("said: %q", said.String())
+	}
+
+	o, task, err = backlogStart(backlog.Action{Repo: "o/r", Box: "q2-code-1", Item: 2, Run: backlog.Code, Goal: "g"}, nil, boxrun.Options{}, io.Discard)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if o.Configure != nil || o.BranchExists || slices.Contains(task.Args, "--model") {
+		t.Errorf("code run, no harness or model: configure %v, branch exists %v, args %v", o.Configure != nil, o.BranchExists, task.Args)
 	}
 }
 
@@ -103,25 +133,25 @@ func waitLaunches(r *backlog.Dispatcher) {
 	}
 }
 
-func stubBacklog(t *testing.T, launch func(args []string) (string, error)) *fakeForge {
+func stubBacklog(t *testing.T, launch func(a backlog.Action) error) *fakeForge {
 	t.Helper()
 	t.Setenv("HOME", t.TempDir())
 	f := &fakeForge{}
-	oldL, oldF := launchCommand, backlogForge
-	launchCommand = func(_ string, args []string, _ string) (string, error) { return launch(args) }
+	oldL, oldF := launchBacklogRun, backlogForge
+	launchBacklogRun = func(_ context.Context, _ *client.Client, a backlog.Action, _ string) error { return launch(a) }
 	backlogForge = func(context.Context) (forge.Code, error) { return f, nil }
-	t.Cleanup(func() { launchCommand, backlogForge = oldL, oldF })
+	t.Cleanup(func() { launchBacklogRun, backlogForge = oldL, oldF })
 	return f
 }
 
 func TestBacklogPass(t *testing.T) {
 	var mu sync.Mutex
-	var launched []string
-	f := stubBacklog(t, func(args []string) (string, error) {
+	var launched []backlog.Action
+	f := stubBacklog(t, func(a backlog.Action) error {
 		mu.Lock()
-		launched = append(launched, strings.Join(args, " "))
+		launched = append(launched, a)
 		mu.Unlock()
-		return "", nil
+		return nil
 	})
 	f.pr = &forge.PR{State: "OPEN", Mergeable: "MERGEABLE", Head: "abc123", Base: "main", Checks: "failure", Failed: []string{"Lint", "Test"}, FailedRunIDs: []int64{11}}
 	c, setVMs, calls := backlogServer(t)
@@ -139,7 +169,7 @@ func TestBacklogPass(t *testing.T) {
 		t.Fatal(err)
 	}
 	waitLaunches(r)
-	if len(launched) != 1 || !strings.Contains(launched[0], "--box q1-code-1 --backlog-item 1 --run-kind code --task fix the bug") {
+	if len(launched) != 1 || launched[0].Box != "q1-code-1" || launched[0].Item != 1 || launched[0].Run != backlog.Code || launched[0].Goal != "fix the bug" {
 		t.Fatalf("launched = %v", launched)
 	}
 	q, _ := loadBacklog()
@@ -171,7 +201,7 @@ func TestBacklogPass(t *testing.T) {
 		t.Fatal(err)
 	}
 	waitLaunches(r)
-	if len(launched) != 2 || !strings.Contains(launched[1], "--box q1-ci-2") || !strings.Contains(launched[1], "--pr 5") {
+	if len(launched) != 2 || launched[1].Box != "q1-ci-2" || launched[1].PR != 5 || launched[1].Branch != "boxctl/fix-1" {
 		t.Fatalf("follow-up launch = %v", launched)
 	}
 	if !slices.Contains(*calls, "DELETE /api/vms/q1-code-1") {
@@ -184,8 +214,8 @@ func TestBacklogPass(t *testing.T) {
 }
 
 func TestBacklogLaunchRefusedAndFailed(t *testing.T) {
-	answer := "Error: You have 2 active boxes (a, b). Delete one with `boxctl rm <box>` or keep working in an existing one.\n"
-	stubBacklog(t, func(args []string) (string, error) { return answer, errors.New("exit status 1") })
+	answer := "creating q1-code-1: You have 2 active boxes (a, b). Delete one with `boxctl rm <box>` or keep working in an existing one."
+	stubBacklog(t, func(backlog.Action) error { return errors.New(answer) })
 	c, _, _ := backlogServer(t)
 	_, _ = addBacklogItem("o/r", "g", "", "", 0)
 	r, _ := newBacklogRunner(c)
@@ -199,7 +229,7 @@ func TestBacklogLaunchRefusedAndFailed(t *testing.T) {
 		t.Fatalf("refused: %+v, backoff %v", it, q.Backoff)
 	}
 
-	answer = "Error: cloning o/r on q2-code-1: exit status 128\n"
+	answer = "cloning o/r on q2-code-1: exit status 128"
 	_ = backlog.Update(mustBacklogPath(), func(q *backlog.Backlog) error { q.Backoff = time.Time{}; return nil })
 	if _, err := r.Pass(context.Background()); err != nil {
 		t.Fatal(err)

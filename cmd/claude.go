@@ -64,14 +64,10 @@ var (
 	claudeRepos     []string
 	claudeTask      string
 	claudeIssue     int
-	// claudeBacklogItem is the hidden --backlog-item: the backlog's runs label their box with it.
-	claudeBacklogItem int
 	// claudeTaskTyped is the hidden --task-typed=false: the tui passes it, since a task typed there is meant as one, however short.
 	claudeTaskTyped bool
-	// claudeRunKind is the hidden --run-kind: a backlog run's kind (ci_fix, ...), for its box's boxctl.run label.
-	claudeRunKind string
-	claudeKeep    bool
-	claudeForce   bool
+	claudeKeep      bool
+	claudeForce     bool
 )
 
 var claudeCmd = &cobra.Command{
@@ -150,12 +146,8 @@ func init() {
 	claudeCmd.Flags().StringVar(&claudeHarnessArg, "harness", "", "rules for Claude on the box: a directory (CLAUDE.md, managed-settings.json, agents/ skills/ commands/), or a name[@ref]: yours under ~/.boxctl/harness, else that directory of the harness repository ("+defaultHarnessRepo+", or "+envHarnessRepo+"; e.g. pr-only: pull request, never merge); none for no harness (default: ~/.boxctl/harness/default, else for --task/--issue pr-only)")
 	claudeCmd.Flags().StringVar(&claudeTask, "task", "", "a task for Claude to carry out unattended, ending in a pull request: its description, at least three words")
 	claudeCmd.Flags().IntVar(&claudePR, "pr", 0, "work on this open pull request's branch instead of a new one (one --repo): push to it, open no new pull request -- with --task, a follow-up such as a CI fix")
-	claudeCmd.Flags().IntVar(&claudeBacklogItem, "backlog-item", 0, "the boxctl backlog item this run is for (labels its box)")
-	_ = claudeCmd.Flags().MarkHidden("backlog-item")
 	claudeCmd.Flags().BoolVar(&claudeTaskTyped, "task-typed", true, "whether --task was typed on the command line (the tui passes false; only a typed one is checked for length)")
 	_ = claudeCmd.Flags().MarkHidden("task-typed")
-	claudeCmd.Flags().StringVar(&claudeRunKind, "run-kind", "", "the kind of the backlog run this is (code, ci_fix, conflict_fix, change; labels its box)")
-	_ = claudeCmd.Flags().MarkHidden("run-kind")
 	claudeCmd.Flags().IntVar(&claudeIssue, "issue", 0, "number of a GitHub issue for Claude to resolve unattended, ending in a pull request that closes it (one repository)")
 	claudeCmd.Flags().StringVar(&claudeAuth, "claude-auth", claudeAuthAuto, "how Claude on the box logs in: auto (the token boxctl claude login saved, else /login), token, login or api-key")
 	_ = claudeCmd.RegisterFlagCompletionFunc("claude-auth", cobra.FixedCompletions([]string{claudeAuthAuto, claudeAuthToken, claudeAuthLogin, claudeAuthAPIKey}, cobra.ShellCompDirectiveNoFileComp))
@@ -500,9 +492,24 @@ var (
 type boxSSH = boxrun.SSH
 
 func newBoxSSH(name, key string) (*boxSSH, error) {
-	self, err := os.Executable()
+	proxy, err := sshProxyCommand()
 	if err != nil {
 		return nil, err
+	}
+	b, err := boxrun.NewBoxSSH(name, key, proxy)
+	if err != nil {
+		return nil, err
+	}
+	b.Stderr = os.Stderr
+	return b, nil
+}
+
+// sshProxyCommand is how ssh reaches a box: this binary's ssh-proxy,
+// with the box's name after it.
+func sshProxyCommand() (string, error) {
+	self, err := os.Executable()
+	if err != nil {
+		return "", err
 	}
 	// ssh-proxy is a new process: without this it would go to the default
 	// server whatever --api-url this run was given. (The environment's
@@ -511,12 +518,7 @@ func newBoxSSH(name, key string) (*boxSSH, error) {
 	if apiURLFlag != "" {
 		proxy += " --api-url " + shellQuote(apiURLFlag)
 	}
-	b, err := boxrun.NewBoxSSH(name, key, proxy+" ssh-proxy --running")
-	if err != nil {
-		return nil, err
-	}
-	b.Stderr = os.Stderr
-	return b, nil
+	return proxy + " ssh-proxy --running", nil
 }
 
 // terminal is this process's stdio, for an attach.
