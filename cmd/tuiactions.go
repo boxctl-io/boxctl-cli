@@ -357,14 +357,26 @@ func (m tuiModel) handleTableKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 		}
 		return m, nil
 	}
-	if t.view == reposView && key == "a" {
-		if r := m.currentRow(); r != nil {
-			repo := r.key
+	// :repos' keys, the same as onctl's: a (and enter) Claude on a box,
+	// you attached; r a task run, Claude alone to a pull request; b a
+	// backlog task.
+	if t.view == reposView && (key == "a" || key == "r" || key == "b") {
+		r := m.currentRow()
+		if r == nil {
+			return m, nil
+		}
+		repo := r.key
+		switch key {
+		case "a":
+			return m.claudeRepo(repo, "", "")
+		case "r":
 			return m.askHarness(repo, func(m tuiModel, harness string) (tea.Model, tea.Cmd) {
-				return m.askBacklogGoal(repo, harness)
+				return m.askGoal(repo, harness)
 			})
 		}
-		return m, nil
+		return m.askHarness(repo, func(m tuiModel, harness string) (tea.Model, tea.Cmd) {
+			return m.askBacklogGoal(repo, harness)
+		})
 	}
 	switch key {
 	case "up", "k":
@@ -459,15 +471,6 @@ func (m tuiModel) handleTableKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 		}
 		return m.describe()
 	case "g":
-		if t.view == reposView {
-			if r := m.currentRow(); r != nil {
-				repo := r.key
-				return m.askHarness(repo, func(m tuiModel, harness string) (tea.Model, tea.Cmd) {
-					return m.askGoal(repo, harness)
-				})
-			}
-			return m, nil
-		}
 		m.moveTo(false)
 		return m, nil
 	case "d":
@@ -674,10 +677,11 @@ func (m *tuiModel) pushHelp() {
 	if v == reposView {
 		lines = append(lines, "", "GitHub Repos",
 			"  The repositories gh's account can reach (gh api user/repos), newest push first;",
-			"  enter runs `boxctl claude --repo owner/name`: a fresh box with the repo cloned on a new branch,",
+			"  a (or enter) runs `boxctl claude --repo owner/name`: a fresh box with the repo cloned on a new branch,",
 			"  Claude attached, and the box deleted when Claude quits once its work is pushed.",
-			"  g asks for a task and runs `boxctl claude --repo owner/name --task ...`: Claude works",
-			"  unattended on a new box and opens a pull request; :boxes' RUN column follows it (home is top here).",
+			"  r asks for the harness and a task and runs `boxctl claude --repo owner/name --task ...`: Claude works",
+			"  unattended on a new box and opens a pull request; :boxes' RUN column follows it.",
+			"  b asks for the harness and a task and queues it on the backlog, for dispatch to run.",
 			"  The list is cached (~/.boxctl/repos.json) and asked of GitHub again when an hour old, or with R.")
 	}
 	if v == boxesView {

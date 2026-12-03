@@ -359,11 +359,12 @@ func TestTUIBacklog(t *testing.T) {
 		t.Errorf("merged: %s %q %q", it.State, it.Note, it.ReadySHA)
 	}
 
-	// a in :repos queues a goal on the row's repository.
+	// b in :repos queues a goal on the row's repository (a there is
+	// Claude on a box, as in onctl).
 	m.repos = []ghRepo{{FullName: "o/other"}}
 	m.loaded["repos"] = true
 	m.pages = []page{{kind: pageTable, view: reposView, sortCol: -1}}
-	m, _ = press(t, m, "a")
+	m, _ = press(t, m, "b")
 	m, _ = press(t, m, "enter") // the default harness
 	m = typeIn(t, m, "x")
 	m, cmd = press(t, m, "enter")
