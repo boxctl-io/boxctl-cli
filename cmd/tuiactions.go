@@ -465,7 +465,7 @@ func (m tuiModel) handleTableKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 	case "enter":
 		if t.view == reposView {
 			if r := m.currentRow(); r != nil {
-				return m.claudeRepo(r.key, "", "")
+				return m.setActiveRepo(r.key)
 			}
 			return m, nil
 		}
@@ -677,7 +677,9 @@ func (m *tuiModel) pushHelp() {
 	if v == reposView {
 		lines = append(lines, "", "GitHub Repos",
 			"  The repositories gh's account can reach (gh api user/repos), newest push first;",
-			"  a (or enter) runs `boxctl claude --repo owner/name`: a fresh box with the repo cloned on a new branch,",
+			"  enter makes the row the active repo (● in the list, Repo: on the header, kept in ~/.boxctl/tui-repo):",
+			"  :backlog lists its items and a there adds to it. On the row's repo, whichever is active:",
+			"  a runs `boxctl claude --repo owner/name`: a fresh box with the repo cloned on a new branch,",
 			"  Claude attached, and the box deleted when Claude quits once its work is pushed.",
 			"  r asks for the harness and a task and runs `boxctl claude --repo owner/name --task ...`: Claude works",
 			"  unattended on a new box and opens a pull request; :boxes' RUN column follows it.",

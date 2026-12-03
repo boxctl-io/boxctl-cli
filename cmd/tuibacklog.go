@@ -37,7 +37,7 @@ var backlogView = &tableView{
 	columns:  []column{{"ID", 'I'}, {"PRI", 'P'}, {"REPO", 'R'}, {"STATE", 'S'}, {"RUN", 0}, {"PR", 0}, {"NOTE", 'N'}, {"TASK", 'T'}},
 	stateCol: 3,
 	empty:    "Nothing queued: a queues a task (here, or on a repository in :repos).",
-	hotkeys: []hotkey{{"a", "add a task"}, {"c", "request changes"}, {"m", "merge"}, {"r", "retry"}, {"+/-", "priority"}, {"1/2/3", "newest/oldest/priority"}, {"L", "slot limit"}, {"o", "open PR"},
+	hotkeys: []hotkey{{"a", "add a task"}, {"c", "request changes"}, {"m", "merge"}, {"r", "retry"}, {"+/-", "priority"}, {"1/2/3", "newest/oldest/priority"}, {"0", "all repos"}, {"L", "slot limit"}, {"o", "open PR"},
 		{"l", "run's log"}, {"s", "run's shell"}, {"ctrl-d", "cancel"}, {"enter", "runs"}, {"d", "describe"}},
 	rows: func(m *tuiModel) []tableRow {
 		if m.backlog == nil {
@@ -45,6 +45,9 @@ var backlogView = &tableView{
 		}
 		var rows []tableRow
 		for i, it := range backlogOrdered(m.backlog, m.backlogOrder) {
+			if !m.backlogShows(it) {
+				continue
+			}
 			rows = append(rows, tableRow{
 				key:      strconv.Itoa(it.ID),
 				state:    backlogStateText(it.State),
@@ -153,13 +156,38 @@ func (m *tuiModel) backlogChange(text string, fn func() error) tea.Cmd {
 	}
 }
 
+// backlogShows reports whether :backlog lists it: the active repo's
+// items, or every repo's with none active or after 0.
+func (m *tuiModel) backlogShows(it *backlog.Item) bool {
+	return m.activeRepo == "" || m.backlogAllRepo || it.Repo == m.activeRepo
+}
+
+// backlogScope is :backlog's title note: whose items it lists.
+func (m tuiModel) backlogScope() string {
+	if m.activeRepo == "" || m.backlogAllRepo {
+		return "all repos"
+	}
+	return m.activeRepo
+}
+
 // handleBacklogKey is :backlog's own keys; handled says whether key was one.
 func (m tuiModel) handleBacklogKey(key string) (tea.Model, tea.Cmd, bool) {
 	it := m.backlogItem()
 	switch key {
 	case "a":
+		if repo := m.activeRepo; repo != "" {
+			md, cmd := m.askHarness(repo, func(m tuiModel, harness string) (tea.Model, tea.Cmd) {
+				return m.askBacklogGoal(repo, harness)
+			})
+			return md, cmd, true
+		}
 		md, cmd := m.askBacklogRepo()
 		return md, cmd, true
+	case "0":
+		if m.activeRepo != "" {
+			m.backlogAllRepo = !m.backlogAllRepo
+		}
+		return m, nil, true
 	case "L":
 		md, cmd := m.askBacklogLimit()
 		return md, cmd, true

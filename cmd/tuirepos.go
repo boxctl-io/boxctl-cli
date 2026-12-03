@@ -85,6 +85,60 @@ type repoCache struct {
 	Repos     []ghRepo  `json:"repos"`
 }
 
+// tuiRepoPath, ~/.boxctl/tui-repo, holds the tui's active repo: the one
+// :backlog's a adds to and :backlog shows. enter on :repos sets it. A
+// variable so tests don't read or write the real one.
+var tuiRepoPath = func() (string, error) {
+	home, err := os.UserHomeDir()
+	if err != nil {
+		return "", err
+	}
+	return filepath.Join(home, ".boxctl", "tui-repo"), nil
+}
+
+// loadTUIRepo is the active repo saved last; "" when none is.
+func loadTUIRepo() string {
+	path, err := tuiRepoPath()
+	if err != nil {
+		return ""
+	}
+	b, err := os.ReadFile(path)
+	if err != nil {
+		return ""
+	}
+	return strings.TrimSpace(string(b))
+}
+
+// saveTUIRepo remembers repo as the active repo for the next tui.
+func saveTUIRepo(repo string) error {
+	path, err := tuiRepoPath()
+	if err == nil {
+		err = os.MkdirAll(filepath.Dir(path), 0o755)
+	}
+	if err == nil {
+		err = os.WriteFile(path, []byte(repo+"\n"), 0o644)
+	}
+	return err
+}
+
+// setActiveRepo is enter on :repos: repo becomes the active repo, saved
+// for the next tui.
+func (m tuiModel) setActiveRepo(repo string) (tea.Model, tea.Cmd) {
+	if err := saveTUIRepo(repo); err != nil {
+		return m, m.fail("saving the active repo: %v", err)
+	}
+	m.activeRepo = repo
+	return m, m.say("%s is the active repo: a on :backlog adds to it", repo)
+}
+
+// repoLabel is the header's Repo line.
+func (m tuiModel) repoLabel() string {
+	if m.activeRepo == "" {
+		return "- (enter on :repos)"
+	}
+	return m.activeRepo
+}
+
 // repoCachePath is where the list is cached. A variable for tests.
 var repoCachePath = func() (string, error) {
 	home, err := os.UserHomeDir()
@@ -197,7 +251,7 @@ var reposView = &tableView{
 	columns:  []column{{"REPO", 'R'}, {"PUSHED", 'P'}, {"LANGUAGE", 'L'}, {"VISIBILITY", 'V'}, {"DESCRIPTION", 'D'}},
 	stateCol: 3,
 	empty:    "No repositories: gh lists the ones its account can reach (gh auth login).",
-	hotkeys:  []hotkey{{"a", "claude on a new box"}, {"r", "task run"}, {"b", "backlog task"}, {"p", "open PRs"}, {"d", "describe"}, {"y", "json"}, {"R", "refresh"}},
+	hotkeys:  []hotkey{{"enter", "make active"}, {"a", "claude on a new box"}, {"r", "task run"}, {"b", "backlog task"}, {"p", "open PRs"}, {"d", "describe"}, {"y", "json"}, {"R", "refresh"}},
 	rows: func(m *tuiModel) []tableRow {
 		var rows []tableRow
 		for _, r := range m.repos {
@@ -205,12 +259,16 @@ var reposView = &tableView{
 			if r.Archived {
 				state = "archived"
 			}
+			name := "  " + r.FullName
+			if r.FullName == m.activeRepo {
+				name = "● " + r.FullName
+			}
 			rows = append(rows, tableRow{
 				key:   r.FullName,
 				state: state,
-				cells: []string{r.FullName, age(r.PushedAt), orDash(r.Language), repoKind(r), r.Description},
+				cells: []string{name, age(r.PushedAt), orDash(r.Language), repoKind(r), r.Description},
 				// Newest push first when sorted ascending by PUSHED, like the view's own order.
-				sortKeys: []string{"", fmt.Sprintf("%020d", -r.PushedAt.Unix()+1<<62), "", "", ""},
+				sortKeys: []string{r.FullName, fmt.Sprintf("%020d", -r.PushedAt.Unix()+1<<62), "", "", ""},
 			})
 		}
 		return rows
@@ -257,7 +315,7 @@ func describeRepo(r ghRepo) []string {
 	if !r.PushedAt.IsZero() {
 		lines = append(lines, kv("Pushed", stamp(r.PushedAt)+" ("+age(r.PushedAt)+" ago)"))
 	}
-	lines = append(lines, "", "a (or enter) starts Claude on a fresh box with it cloned (`"+strings.Join(append([]string{"boxctl"}, claudeRepoArgs(r.FullName, "", "")...), " ")+"`);",
+	lines = append(lines, "", "enter makes it the active repo; a starts Claude on a fresh box with it cloned (`"+strings.Join(append([]string{"boxctl"}, claudeRepoArgs(r.FullName, "", "")...), " ")+"`);",
 		"r asks for a task and runs it unattended there (--task), ending in a pull request; b queues it on the backlog.")
 	if !r.Permissions.Push {
 		lines = append(lines, "Without push access Claude can't push its branch or open a pull request there.")
