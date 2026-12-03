@@ -75,7 +75,7 @@ var tuiLogo = []string{
 // Layout: the header shows when there is room for it; the crumbs line
 // is always the last.
 const (
-	tuiHeaderHeight = 5
+	tuiHeaderHeight = 6
 	tuiMinForHeader = 18
 )
 
@@ -230,6 +230,7 @@ func (m tuiModel) infoBlock() []string {
 	}
 	return []string{
 		kv("API", host),
+		kv("Repo", m.repoLabel()),
 		kv("Boxes", boxes),
 		showing,
 		kv("Refreshed", status),
@@ -352,6 +353,9 @@ func (m tuiModel) table(w, inner int) (string, []string) {
 	if t.view == boxesView {
 		title += k9s.title.Render("(" + m.stateFilter.String() + ")")
 	}
+	if t.view == backlogView {
+		title += k9s.title.Render("(" + m.backlogScope() + ")")
+	}
 	if f := m.filter.Value(); f != "" {
 		title += k9s.title.Render("</" + f + ">")
 	}
@@ -364,6 +368,8 @@ func (m tuiModel) table(w, inner int) (string, []string) {
 			msg = "No rows match the filter."
 		} else if t.view == boxesView && len(m.vms) > 0 {
 			msg = "No " + m.stateFilter.String() + " boxes. Press 0 for all of them."
+		} else if t.view == backlogView && m.backlog != nil && len(m.backlog.Items) > 0 {
+			msg = "No tasks on " + m.activeRepo + ". Press a to add one, 0 for every repo's."
 		}
 		return title, []string{"", " " + k9s.dim.Render(msg)}
 	}

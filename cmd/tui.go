@@ -261,9 +261,11 @@ type tuiDialog struct {
 }
 
 type tuiModel struct {
-	backlogOrder int // :backlog's order: backlogNewest (default), backlogOldest, backlogPriority
-	c            *client.Client
-	app          *tuiApp // the side shown, or last shown under the split (tuiapp.go)
+	activeRepo     string // owner/name: what :backlog's a adds to and :backlog shows (~/.boxctl/tui-repo)
+	backlogAllRepo bool   // :backlog shows every repo's items, not only activeRepo's (0 toggles)
+	backlogOrder   int    // :backlog's order: backlogNewest (default), backlogOldest, backlogPriority
+	c              *client.Client
+	app            *tuiApp // the side shown, or last shown under the split (tuiapp.go)
 
 	// atTop: the split above both sides is shown (tuitop.go), topCursor
 	// its selected side. stacks keeps the other side's pages, so ctrl-t
@@ -353,6 +355,7 @@ func newTUI(c *client.Client, app *tuiApp) tuiModel {
 		loading:     map[string]bool{},
 		pages:       []page{homePage(app)},
 		stateFilter: showAllBoxes,
+		activeRepo:  loadTUIRepo(),
 		filter:      f,
 		command:     cmd,
 		pending:     map[string]string{},

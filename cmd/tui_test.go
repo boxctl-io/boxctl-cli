@@ -545,6 +545,7 @@ func TestTUICreateForm(t *testing.T) {
 
 func TestTUIRepos(t *testing.T) {
 	tuiFlashFor = time.Millisecond
+	withTUIRepo(t, "")
 	cache := filepath.Join(t.TempDir(), "repos.json")
 	repoCachePath = func() (string, error) { return cache, nil }
 	now := time.Now()
@@ -614,13 +615,26 @@ func TestTUIRepos(t *testing.T) {
 		t.Errorf("describe page:\n%s", m.View())
 	}
 	m, _ = press(t, m, "esc")
-	// a and enter hand the terminal to boxctl claude --repo: the same
-	// keys as onctl's :repos, so the two tools don't teach two layouts.
-	for _, k := range []string{"enter", "a"} {
-		m, cmd = press(t, m, k)
-		if cmd == nil || m.flash != "" || m.dialog != nil {
-			t.Errorf("%s: cmd=%v flash=%q dialog=%v", k, cmd != nil, m.flash, m.dialog != nil)
+	// enter makes the row the active repo, as in onctl: marked in the
+	// list, on the header, and saved for the next tui.
+	m, _ = press(t, m, "enter")
+	if m.activeRepo != "cdalar/boxctl" || m.dialog != nil {
+		t.Fatalf("enter: active=%q dialog=%v", m.activeRepo, m.dialog != nil)
+	}
+	for _, want := range []string{"Repo:      cdalar/boxctl", "● cdalar/boxctl", "is the active repo"} {
+		if !strings.Contains(m.View(), want) {
+			t.Errorf("after enter, view lacks %q:\n%s", want, m.View())
 		}
+	}
+	if got := loadTUIRepo(); got != "cdalar/boxctl" {
+		t.Errorf("saved active repo = %q", got)
+	}
+	m.flash = ""
+	// a hands the terminal to boxctl claude --repo, the same key as
+	// onctl's :repos, so the two tools don't teach two layouts.
+	m, cmd = press(t, m, "a")
+	if cmd == nil || m.flash != "" || m.dialog != nil {
+		t.Errorf("a: cmd=%v flash=%q dialog=%v", cmd != nil, m.flash, m.dialog != nil)
 	}
 	// r asks for a goal; an empty one is refused, a typed one runs.
 	m, _ = press(t, m, "r")
@@ -1076,6 +1090,32 @@ func TestMarkdownLines(t *testing.T) {
 	for i := range want {
 		if ansi.Strip(got[i]) != want[i] {
 			t.Errorf("line %d: %q, want %q", i, ansi.Strip(got[i]), want[i])
+		}
+	}
+}
+
+// The tests' tuis keep their active repo in a directory of their own,
+// not in ~/.boxctl/tui-repo: a developer's saved repo would otherwise
+// filter :backlog in every test, and enter on :repos would overwrite it.
+func init() {
+	dir, err := os.MkdirTemp("", "boxctl-tui-repo-")
+	if err != nil {
+		panic(err)
+	}
+	tuiRepoPath = func() (string, error) { return filepath.Join(dir, "tui-repo"), nil }
+}
+
+// withTUIRepo gives the test an active repo file of its own, saved as
+// repo ("" for none), so what one test selects doesn't leak into others.
+func withTUIRepo(t *testing.T, repo string) {
+	t.Helper()
+	orig := tuiRepoPath
+	path := filepath.Join(t.TempDir(), "tui-repo")
+	tuiRepoPath = func() (string, error) { return path, nil }
+	t.Cleanup(func() { tuiRepoPath = orig })
+	if repo != "" {
+		if err := saveTUIRepo(repo); err != nil {
+			t.Fatal(err)
 		}
 	}
 }

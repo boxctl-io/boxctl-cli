@@ -664,3 +664,47 @@ func TestBacklogOrdered(t *testing.T) {
 		t.Errorf("priority = %s", got)
 	}
 }
+
+// TestTUIBacklogActiveRepo: :backlog is the active repo's, as in onctl --
+// the other repos' items hidden (the title says whose it shows), 0 shows
+// every repo's and back -- and a adds to it without asking which repo.
+func TestTUIBacklogActiveRepo(t *testing.T) {
+	stubBacklog(t, nil)
+	withTUIRepo(t, "")
+	c, _ := fakeBoxServer(t, tuiFixture())
+	m := boardTUI(c)
+	m.width, m.height = 160, 40
+	m.loaded["backlog"] = true
+	m.backlog = &backlog.Backlog{Items: []*backlog.Item{{ID: 1, Repo: "o/r"}, {ID: 2, Repo: "zed/app"}}}
+	m.pages = []page{{kind: pageTable, view: backlogView, sortCol: -1}}
+	if got := keys(m.rows()); got != "2 1" {
+		t.Fatalf("no active repo: rows = %q, want every repo's", got)
+	}
+
+	m.activeRepo = "o/r"
+	if got := keys(m.rows()); got != "1" {
+		t.Errorf("active o/r: rows = %q, want zed/app's #2 hidden", got)
+	}
+	if !strings.Contains(m.View(), "Backlog(o/r)") {
+		t.Errorf("title doesn't say whose:\n%s", m.View())
+	}
+	m, _ = press(t, m, "0")
+	if got := keys(m.rows()); got != "2 1" || !strings.Contains(m.View(), "Backlog(all repos)") {
+		t.Errorf("0: rows = %q", got)
+	}
+	m, _ = press(t, m, "0")
+	if got := keys(m.rows()); got != "1" {
+		t.Errorf("0 again: rows = %q", got)
+	}
+	// a goes straight to the harness on the active repo: no repo prompt.
+	m, _ = press(t, m, "a")
+	if m.dialog == nil || m.dialog.title != "Harness for the task on o/r" {
+		t.Fatalf("a: %+v", m.dialog)
+	}
+	m, _ = press(t, m, "esc")
+	// A repo with nothing queued says so, and how to see the rest.
+	m.activeRepo = "o/empty"
+	if !strings.Contains(m.View(), "No tasks on o/empty. Press a to add one, 0 for every repo's.") {
+		t.Errorf("empty:\n%s", m.View())
+	}
+}
