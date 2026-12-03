@@ -19,7 +19,7 @@ boxctl rm my-box                            # done
 ## Contents
 
 - [Install](#install) · [Usage](#usage)
-- [Claude Code on a box](#claude-code-on-a-box-boxctl-claude) · [The backlog](#the-backlog-boxctl-backlog)
+- [Concepts](#concepts-tasks-runs-workspaces-boxes) · [Claude Code on a box](#claude-code-on-a-box-boxctl-claude) · [The backlog](#the-backlog-boxctl-backlog)
 - [Real ssh](#real-ssh-ssh-proxy) · [Claude Code plugin](#claude-code-plugin)
 - [Auth](#how-auth-works) · [Security](#security--credentials)
 - [`ssh`](#ssh--terminal-protocol) · [`port-forward`](#port-forward) · [`expose`](#expose)
@@ -192,6 +192,21 @@ which the backup is gone too. `boxctl keep <box>` holds that off for 24 hours fr
 you run it (running it again restarts the 24 hours rather than adding to
 them), and resuming the box stops it altogether. A box you paused
 yourself with `boxctl pause` is never deleted.
+
+## Concepts: tasks, runs, workspaces, boxes
+
+![The backlog queues tasks; a task has one or more runs; an agent carries out each run, in a workspace on a box; a run may open a pull request, whose CI failures and conflicts start follow-up runs, and merging it closes the task](docs/media/concepts.svg)
+
+| Word | Means | Where you meet it |
+|---|---|---|
+| **Task** | One piece of work that ends in one pull request, in one repository | `boxctl claude --task "..."`, `boxctl backlog add` |
+| **Backlog** | Tasks waiting their turn, worked on a few at a time | `boxctl backlog`, `:backlog` in the board |
+| **Run** | One agent working once, attached (`interactive`) or not (`code`), or a follow-up on a task's pull request (`ci_fix`, `conflict_fix`, `change`) | `boxctl runs`, `boxctl claude ls`, `:runs` |
+| **Agent** | What does the work: Claude Code, with its model, effort and harness | `--model`, `--effort`, `--harness` |
+| **Workspace** | Where a run's code is: the project's checkout on a box, or a git worktree beside it | `--workspace <name>` |
+| **Box** | A Firecracker microVM; it holds one or more workspaces | `boxctl create`, `ls`, `pause`, `rm` |
+
+A run may open a pull request. If CI fails on it, or it conflicts with its base, a follow-up run fixes it. Nothing merges it but you, and merging it finishes the task.
 
 ## Claude Code on a box (`boxctl claude`)
 
