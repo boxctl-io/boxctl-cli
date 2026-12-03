@@ -197,7 +197,7 @@ var reposView = &tableView{
 	columns:  []column{{"REPO", 'R'}, {"PUSHED", 'P'}, {"LANGUAGE", 'L'}, {"VISIBILITY", 'V'}, {"DESCRIPTION", 'D'}},
 	stateCol: 3,
 	empty:    "No repositories: gh lists the ones its account can reach (gh auth login).",
-	hotkeys:  []hotkey{{"enter", "claude on a new box"}, {"g", "task run"}, {"a", "add a task"}, {"p", "open PRs"}, {"d", "describe"}, {"y", "json"}, {"R", "refresh"}},
+	hotkeys:  []hotkey{{"a", "claude on a new box"}, {"r", "task run"}, {"b", "backlog task"}, {"p", "open PRs"}, {"d", "describe"}, {"y", "json"}, {"R", "refresh"}},
 	rows: func(m *tuiModel) []tableRow {
 		var rows []tableRow
 		for _, r := range m.repos {
@@ -257,8 +257,8 @@ func describeRepo(r ghRepo) []string {
 	if !r.PushedAt.IsZero() {
 		lines = append(lines, kv("Pushed", stamp(r.PushedAt)+" ("+age(r.PushedAt)+" ago)"))
 	}
-	lines = append(lines, "", "enter starts Claude on a fresh box with it cloned (`"+strings.Join(append([]string{"boxctl"}, claudeRepoArgs(r.FullName, "", "")...), " ")+"`);",
-		"g asks for a task and runs it unattended there (--task), ending in a pull request.")
+	lines = append(lines, "", "a (or enter) starts Claude on a fresh box with it cloned (`"+strings.Join(append([]string{"boxctl"}, claudeRepoArgs(r.FullName, "", "")...), " ")+"`);",
+		"r asks for a task and runs it unattended there (--task), ending in a pull request; b queues it on the backlog.")
 	if !r.Permissions.Push {
 		lines = append(lines, "Without push access Claude can't push its branch or open a pull request there.")
 	}

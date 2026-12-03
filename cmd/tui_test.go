@@ -586,7 +586,7 @@ func TestTUIRepos(t *testing.T) {
 		t.Fatalf("rows = %q, want %q", got, want)
 	}
 	view := m.View()
-	for _, want := range []string{"GitHub Repos[3]", "<repos>", "private fork", "archived public", "TypeScript", "the CLI", "<enter>", "claude on a new box"} {
+	for _, want := range []string{"GitHub Repos[3]", "<repos>", "private fork", "archived public", "TypeScript", "the CLI", "<a>", "claude on a new box", "<r>", "task run", "<b>", "backlog task"} {
 		if !strings.Contains(view, want) {
 			t.Errorf("view lacks %q:\n%s", want, view)
 		}
@@ -614,26 +614,29 @@ func TestTUIRepos(t *testing.T) {
 		t.Errorf("describe page:\n%s", m.View())
 	}
 	m, _ = press(t, m, "esc")
-	// enter hands the terminal to boxctl claude --repo.
-	m, cmd = press(t, m, "enter")
-	if cmd == nil || m.flash != "" {
-		t.Errorf("enter: cmd=%v flash=%q", cmd != nil, m.flash)
+	// a and enter hand the terminal to boxctl claude --repo: the same
+	// keys as onctl's :repos, so the two tools don't teach two layouts.
+	for _, k := range []string{"enter", "a"} {
+		m, cmd = press(t, m, k)
+		if cmd == nil || m.flash != "" || m.dialog != nil {
+			t.Errorf("%s: cmd=%v flash=%q dialog=%v", k, cmd != nil, m.flash, m.dialog != nil)
+		}
 	}
-	// g asks for a goal; an empty one is refused, a typed one runs.
-	m, _ = press(t, m, "g")
+	// r asks for a goal; an empty one is refused, a typed one runs.
+	m, _ = press(t, m, "r")
 	if m.dialog == nil || m.dialog.title != "Harness for the task on cdalar/boxctl" {
-		t.Fatalf("g didn't ask for a harness: %+v", m.dialog)
+		t.Fatalf("r didn't ask for a harness: %+v", m.dialog)
 	}
 	m, _ = press(t, m, "enter")
 	if m.dialog == nil || m.dialog.area == nil || !strings.Contains(m.View(), "Task for Claude on cdalar/boxctl") {
-		t.Fatalf("g didn't ask for a goal:\n%s", m.View())
+		t.Fatalf("r didn't ask for a goal:\n%s", m.View())
 	}
 	m, cmd = press(t, m, "enter")
 	if m.dialog != nil || cmd == nil || !strings.Contains(m.flash, "a task description is needed") {
 		t.Errorf("empty goal: dialog=%v flash=%q", m.dialog != nil, m.flash)
 	}
 	m.flash, m.flashErr = "", false
-	m, _ = press(t, m, "g")
+	m, _ = press(t, m, "r")
 	m, _ = press(t, m, "enter")
 	m.dialog.area.SetValue("bump Go")
 	m, cmd = press(t, m, "enter")
@@ -649,7 +652,7 @@ func TestTUIRepos(t *testing.T) {
 	// A goal longer than the dialog wraps onto the next line: all of
 	// it stays on screen, and no line runs past the terminal.
 	m.flash, m.flashErr = "", false
-	m, _ = press(t, m, "g")
+	m, _ = press(t, m, "r")
 	m, _ = press(t, m, "enter")
 	long := "when writing a goal on the tui it should go to the next line, and nothing that I write should disappear " +
 		"on the right of the dialog however long the goal gets, ENDMARK"
