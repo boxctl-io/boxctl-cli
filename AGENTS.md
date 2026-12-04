@@ -1,5 +1,9 @@
 # AGENTS.md
 
+> **Archived.** The boxctl CLI is retired and this repository is read-only.
+> Work on the command-line tool for boxctl.io happens in
+> [cdalar/onctl](https://github.com/cdalar/onctl).
+
 Guidance for coding agents (and humans) working in this repository.
 
 ## What this is
