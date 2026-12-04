@@ -3,8 +3,9 @@
 > [!IMPORTANT]
 > **This repository is archived. The boxctl CLI is retired.**
 > [onctl](https://github.com/cdalar/onctl) is the command-line tool for
-> [boxctl.io](https://boxctl.io) now, with every command this CLI had
+> [boxctl.io](https://boxctl.io) now, with this CLI's terminal commands
 > (`login`, `exec`, `cp`, `expose`, `runs`, `claude` and the rest).
+> Backups, restore, keep and labels are in the dashboard and the API.
 > `curl -fsSL https://boxctl.io/get.sh | bash` installs onctl. Saved
 > boxctl logins are not carried over: run `onctl login`. See
 > [boxctl.io/docs/cli](https://boxctl.io/docs/cli).
