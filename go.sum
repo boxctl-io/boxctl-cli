@@ -6,8 +6,8 @@ github.com/aymanbagabas/go-osc52/v2 v2.0.1 h1:HwpRHbFMcZLEVr42D4p7XBqjyuxQH5SMiE
 github.com/aymanbagabas/go-osc52/v2 v2.0.1/go.mod h1:uYgXzlJ7ZpABp8OJ+exZzJJhRNQ2ASbcXHWsFqH8hp8=
 github.com/aymanbagabas/go-udiff v0.3.1 h1:LV+qyBQ2pqe0u42ZsUEtPiCaUoqgA9gYRDs3vj1nolY=
 github.com/aymanbagabas/go-udiff v0.3.1/go.mod h1:G0fsKmG+P6ylD0r6N/KgQD/nWzgfnl8ZBcNLgcbrw8E=
-github.com/cdalar/onctl v0.1.39 h1:OpsBxIpu2Df2pH4bpBSowW/PWeVJo8njeLA7sENSS0g=
-github.com/cdalar/onctl v0.1.39/go.mod h1:Y6b/GgVvjfjz0Rv0srxx3eV2kBMbr8wdEVWJ2cL9QI4=
+github.com/cdalar/onctl v0.1.40 h1:aVzY86P8Z7VMRnn2JpXsZdYj7jHqkRk3Z65tkVvEScM=
+github.com/cdalar/onctl v0.1.40/go.mod h1:XKIeKVh0/CmWAyjQoDcjqjP663u3LyG71oJLONdXpoU=
 github.com/charmbracelet/bubbles v1.0.1 h1:qs8FBY+RDyVk8jjBpRrgD/nHByC4H/zmMKjYA2zmrSw=
 github.com/charmbracelet/bubbles v1.0.1/go.mod h1:frF1RaGf3Mz2DyR4s/oORhQ9ifUyAmglYkSF0JtV5Jc=
 github.com/charmbracelet/bubbletea v1.3.11 h1:WwUn0joW0ZisQUYyXsBHcl2LJTOzq9vSevGgDLe0KXk=
